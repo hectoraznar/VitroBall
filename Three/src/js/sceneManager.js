@@ -1,23 +1,18 @@
 /**
  * src/js/sceneManager.js
  * ---------------------------------------------------------------------------
- * Todo lo que se ve en 3D: escena, luces, cámara, placeholders de las máquinas
- * y de los niveles, raycasting y animaciones de cámara (GSAP).
+ * Todo lo que se ve en 3D: escena, luces, cámara, modelos GLB de las máquinas,
+ * placeholders de los niveles, raycasting y animaciones de cámara (GSAP).
  *
  * No toca el DOM de la UI ni crea cuerpos físicos. Con la UI solo hay dos
  * puntos de contacto, ambos en forma de datos: `projectToScreen()` (posición
  * 2D de una etiqueta) y `pick()` (qué máquina hay bajo el cursor).
- *
- * Los .glb todavía no existen, así que TODO son placeholders (cajas,
- * cilindros y esferas). Busca los bloques "GLTF (futuro)" para ver dónde
- * se enchufarán los modelos reales.
  * ---------------------------------------------------------------------------
  */
 
 import * as THREE from 'three';
 import gsap from 'gsap';
-// GLTF (futuro): descomentar cuando existan los .glb exportados desde Blender.
-// import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // ===========================================================================
 // Constantes y paleta neón
@@ -29,6 +24,7 @@ export const PALETTE = Object.freeze({
   space: 0x06041a,
   panel: 0x1c1558,
   cyan: 0x35f0ff,
+  lightGreen: 0x9dffc0,
   magenta: 0xff3df2,
   amber: 0xffc247,
   violet: 0x8a5cff,
@@ -40,6 +36,28 @@ export const PALETTE = Object.freeze({
 const TABLE = Object.freeze({ width: 12, length: 18 }); // mesa de UN jugador
 const WALL_HEIGHT = 1.5;
 const WALL_THICKNESS = 0.5;
+
+/**
+ * Colocación de cada GLB en el menú. `rotationY` gira el modelo desde su
+ * orientación original (mirando a la izquierda) hasta mirar hacia la cámara;
+ * el +/- hacia el centro lo abre ligeramente y el `roll` lo ladea.
+ */
+const MENU_MACHINES = Object.freeze({
+  machine1: {
+    x: -8, y: 0, z: 0, rotationY: Math.PI / 2 + 0.4, roll: 0, height: 10,
+    color: PALETTE.cyan,
+    hoverColor: PALETTE.lightGreen,
+    brightness: 0.2,  // atenúa el emisivo del GLB (neón propio del modelo)
+    glowIntensity: 30, // luz de neón más suave
+  },
+  machine2: {
+    x: 8, y: 0, z: 0, rotationY: Math.PI / 2 - 0.2, roll: 0, height: 10,
+    color: PALETTE.magenta,
+    hoverColor: PALETTE.magenta,
+    brightness: 0.25,
+    glowIntensity: 35,
+  },
+});
 
 // ===========================================================================
 // Layouts de nivel (datos puros).
@@ -197,8 +215,6 @@ export const LEVEL_LAYOUTS = Object.freeze({
 // Utilidades
 // ===========================================================================
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function disposeObject(root) {
   root.traverse((obj) => {
     obj.geometry?.dispose();
@@ -215,7 +231,7 @@ function disposeObject(root) {
 // ===========================================================================
 
 export class SceneManager {
-  #machines = new Map(); // id -> { id, group, mesh, material, basePosition, hover, hoverTarget }
+  #machines = new Map(); // id -> { id, group, glow, basePosition, labelY, hover, hoverTarget }
   #pickables = [];
   #level = null; // { machineId, group, bumpers: Map<id, { material, ring, flash }> }
   #mode = 'menu'; // 'menu' | 'flying' | 'game'  (decide cómo reaccionar al resize)
@@ -244,32 +260,21 @@ export class SceneManager {
   // ------------------------------------------------------------------------
 
   /**
-   * Carga los assets de la escena y construye los placeholders.
-   * Por ahora SIMULA la carga con timeouts para que se vea la pantalla de carga.
+   * Carga los modelos GLB de las máquinas y construye la escena del menú.
    * @param {(progress: number) => void} onProgress  Valor 0..1
    */
   async loadAssets(onProgress = () => {}) {
-    // --- Modo placeholder (actual): carga simulada -------------------------
-    const steps = 22;
-    for (let i = 1; i <= steps; i++) {
-      await sleep(120);
-      onProgress(i / steps);
-    }
-
-    /* --- GLTF (futuro): carga real con progreso ----------------------------
     const manager = new THREE.LoadingManager();
-    manager.onProgress = (_url, loaded, total) => onProgress(loaded / total);
+    manager.onProgress = (_url, loaded, total) => onProgress(total ? loaded / total : 0);
     const loader = new GLTFLoader(manager);
 
     // Con Vite, los archivos de src/assets se referencian así:
     const url = (name) => new URL(`../assets/models/${name}`, import.meta.url).href;
     const [machine1, machine2] = await Promise.all([
-      loader.loadAsync(url('machine1.glb')),
-      loader.loadAsync(url('machine2.glb')),
+      loader.loadAsync(url('Arcade1Player.glb')),
+      loader.loadAsync(url('Arcade2Players.glb')),
     ]);
     this.models = { machine1: machine1.scene, machine2: machine2.scene };
-    // Después, en #createMachine(), usar this.models[id] en lugar de la caja.
-    ------------------------------------------------------------------------ */
 
     this.#buildMenuScene();
     onProgress(1);
@@ -305,8 +310,7 @@ export class SceneManager {
     this.#createStarfield();
     this.#createPlanet();
 
-    this.#createMachine('machine1', -8, PALETTE.cyan);
-    this.#createMachine('machine2', 8, PALETTE.magenta);
+    for (const id of MACHINE_IDS) this.#createMachine(id, MENU_MACHINES[id]);
 
     this.#snapCamera(this.#getMenuPose());
   }
@@ -361,47 +365,59 @@ export class SceneManager {
     this.scene.add(group);
   }
 
-  /** Placeholder de una máquina de pinball: una caja con aristas neón. */
-  #createMachine(id, x, color) {
-    // GLTF (futuro): si existe this.models?.[id], añadir ese modelo al grupo en lugar de la caja.
+  /**
+   * Añade al menú el modelo GLB de una máquina (sin placeholders), centrado,
+   * apoyado en el suelo y registrado para pick, hover y etiqueta.
+   */
+  #createMachine(id, config) {
     const group = new THREE.Group();
-    group.position.set(x, 0, 0);
+    group.position.set(config.x, config.y, config.z);
+    // La rotación va en el grupo: el modelo ya está centrado sobre ese origen.
+    group.rotation.y = config.rotationY;
+    group.rotation.z = config.roll;
 
-    const geometry = new THREE.BoxGeometry(6, 2.4, 11);
-    const material = new THREE.MeshStandardMaterial({
-      color: PALETTE.panel,
-      emissive: color,
-      emissiveIntensity: 0.12,
-      metalness: 0.6,
-      roughness: 0.35,
-    });
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.userData.machineId = id;
+    // Se clona el modelo para que cada máquina tenga sus propios transforms.
+    const model = this.models[id].clone(true);
+    const bounds = new THREE.Box3().setFromObject(model);
+    const size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    const scale = config.height / size.y;
+    model.scale.setScalar(scale);
+    // El offset se aplica después del escalado (T * S), por eso se multiplica por scale.
+    model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
 
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry), new THREE.LineBasicMaterial({ color }));
+    const glow = new THREE.PointLight(config.color, config.glowIntensity, 22, 2);
+    glow.position.set(0, config.height * 0.5, 3);
 
-    // Panel luminoso sobre la tapa: sugiere la mesa de juego.
-    const top = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.6, 9.6),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.2, depthWrite: false })
-    );
-    top.rotation.x = -Math.PI / 2;
-    top.position.y = 1.21;
-
-    const glow = new THREE.PointLight(color, 120, 22, 2);
-    glow.position.set(0, 5, 3);
-
-    group.add(mesh, edges, top, glow);
+    group.add(model, glow);
     this.scene.add(group);
 
-    this.#pickables.push(mesh);
+    // El raycasting usa la geometría real del modelo en lugar de una caja,
+    // y se atenúa el emisivo del GLB sin multiplicar materiales compartidos.
+    const seenMaterials = new Set();
+    model.traverse((obj) => {
+      if (!obj.isMesh) return;
+      obj.userData.machineId = id;
+      this.#pickables.push(obj);
+
+      const materials = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+      for (const material of materials) {
+        if (material.emissiveIntensity === undefined || seenMaterials.has(material)) continue;
+        seenMaterials.add(material);
+        material.emissiveIntensity *= config.brightness ?? 1;
+      }
+    });
+
     this.#machines.set(id, {
       id,
       group,
-      mesh,
-      material,
-      color,
+      glow,
+      color: config.color,
+      baseColor: new THREE.Color(config.color),
+      hoverColor: new THREE.Color(config.hoverColor ?? config.color),
+      glowIntensity: config.glowIntensity,
       basePosition: group.position.clone(),
+      labelY: config.height + 0.8,
       hover: 0,
       hoverTarget: 0,
     });
@@ -447,14 +463,14 @@ export class SceneManager {
 
   /**
    * Posición en píxeles del punto de anclaje de la etiqueta de una máquina.
-   * La UI usa este dato para colocar el texto HTML encima del placeholder.
+   * La UI usa este dato para colocar el texto HTML encima de la máquina.
    */
   projectToScreen(id, width, height) {
     const machine = this.#machines.get(id);
     if (!machine) return { x: 0, y: 0, visible: false };
 
-    // Se ancla a la posición base (no a la oscilación del cubo) para que el botón no tiemble.
-    this.#tmpVec.set(machine.basePosition.x, machine.basePosition.y + 3.4, machine.basePosition.z).project(this.camera);
+    // Se ancla a la posición base (no a la oscilación de la máquina) para que el botón no tiemble.
+    this.#tmpVec.set(machine.basePosition.x, machine.basePosition.y + machine.labelY, machine.basePosition.z).project(this.camera);
     return {
       x: (this.#tmpVec.x * 0.5 + 0.5) * width,
       y: (-this.#tmpVec.y * 0.5 + 0.5) * height,
@@ -473,7 +489,7 @@ export class SceneManager {
     const distance = Math.max(20, distForWidth);
     return {
       position: new THREE.Vector3(0, distance * 0.35, distance),
-      target: new THREE.Vector3(0, 0.5, 0),
+      target: new THREE.Vector3(0, 4.5, 0),
       up: new THREE.Vector3(0, 1, 0),
     };
   }
@@ -584,8 +600,8 @@ export class SceneManager {
   // ------------------------------------------------------------------------
 
   /**
-   * Construye la mesa de la máquina elegida. El cubo del menú se oculta y la
-   * mesa "se materializa" sobre él.
+   * Construye la mesa de la máquina elegida. Los modelos del menú se ocultan
+   * y la mesa "se materializa" sobre el de la máquina elegida.
    * @returns {Promise<{ ball: THREE.Object3D, flippers: Record<string, THREE.Object3D> }>}
    *   Los meshes dinámicos, que physics.js sincronizará con sus cuerpos.
    */
@@ -599,8 +615,8 @@ export class SceneManager {
     group.position.copy(machine.basePosition);
     group.scale.setScalar(0.55);
     this.scene.add(group);
-    // Se ocultan todos los cubos del menú: la mesa doble es larga y podría taparse con el otro.
-    for (const { group: cube } of this.#machines.values()) cube.visible = false;
+    // Se ocultan los modelos del menú: la mesa doble es larga y podría taparse con la otra máquina.
+    for (const { group: machineGroup } of this.#machines.values()) machineGroup.visible = false;
     this.#level = { machineId, group, bumpers, portal, ball, trail };
 
     await new Promise((resolve) => {
@@ -609,7 +625,7 @@ export class SceneManager {
     return meshes;
   }
 
-  /** Quita la mesa con una animación inversa y vuelve a mostrar el cubo del menú. */
+  /** Quita la mesa con una animación inversa y vuelve a mostrar los modelos del menú. */
   async unloadLevel() {
     if (!this.#level) return;
     const { group } = this.#level;
@@ -625,7 +641,7 @@ export class SceneManager {
     gsap.killTweensOf(group.scale);
     this.scene.remove(group);
     disposeObject(group);
-    for (const { group: cube } of this.#machines.values()) cube.visible = true;
+    for (const { group: machineGroup } of this.#machines.values()) machineGroup.visible = true;
     this.#level = null;
     this.#activeMachineId = null;
   }
@@ -900,7 +916,8 @@ export class SceneManager {
       machine.hover += (machine.hoverTarget - machine.hover) * Math.min(1, dt * 8);
       machine.group.position.y = machine.basePosition.y + Math.sin(elapsed * 1.2 + index * 1.7) * 0.15;
       machine.group.scale.setScalar(1 + machine.hover * 0.05);
-      machine.material.emissiveIntensity = 0.12 + machine.hover * 0.55;
+      machine.glow.intensity = machine.glowIntensity + machine.hover * 260;
+      machine.glow.color.copy(machine.baseColor).lerp(machine.hoverColor, machine.hover);
       index++;
     }
 

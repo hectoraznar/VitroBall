@@ -301,7 +301,7 @@ fsm.register(GameState.MENU, {
       ui.showMenu();
       await sceneManager.playIntro();
     } else if (from === GameState.GAMEPLAY) {
-      // Sale de la mesa: cámara de vuelta al menú y la mesa se pliega sobre el cubo.
+      // Sale de la mesa: cámara de vuelta al menú y la mesa se pliega.
       await Promise.all([sceneManager.unloadLevel(), sceneManager.flyToMenu()]);
       ui.showMenu();
     } else {
@@ -533,7 +533,7 @@ function frame(timestamp) {
     tickVitro(dt);
   }
 
-  // Las etiquetas HTML siguen a los placeholders mientras el menú está activo.
+  // Las etiquetas HTML siguen a los modelos mientras el menú está activo.
   if (fsm.is(GameState.MENU)) {
     for (const id of MACHINE_IDS) {
       const { x, y, visible } = sceneManager.projectToScreen(id, window.innerWidth, window.innerHeight);
