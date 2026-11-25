@@ -49,11 +49,9 @@ const PAGES = {
           <div><dt><kbd>←</kbd> <kbd>A</kbd></dt><dd>Flipper izquierdo</dd></div>
           <div><dt><kbd>→</kbd> <kbd>D</kbd></dt><dd>Flipper derecho</dd></div>
           <div><dt><kbd>W</kbd> <kbd>↑</kbd> <kbd>Espacio</kbd></dt><dd>Mantén para tensar el muelle, suelta para lanzar</dd></div>
-          <div><dt><kbd>S</kbd> <kbd>↓</kbd></dt><dd>Habilidad VITRO de tu estilo</dd></div>
           <div><dt>Pantalla táctil</dt><dd>Toca el carril para el muelle, o la mitad izquierda / derecha de la mesa para los flippers</dd></div>
           <div><dt><kbd>Esc</kbd></dt><dd>Salir de la partida y volver al menú</dd></div>
         </dl>
-        ${VITRO_HELP}
         <button type="button" class="btn btn--play" data-play="machine1">Jugar en solitario</button>
       </section>
 
@@ -309,10 +307,11 @@ export class UIManager {
         <span class="score__vitro"></span>
       </div>`
     ).join('');
+    this.hudLayer.querySelectorAll('.score__vitro').forEach((el) => { el.hidden = mode === 'solo'; });
     this.hudLayer.querySelector('.hud__hint').innerHTML =
       mode === 'versus'
         ? '<span class="p1">J1</span> <kbd>A</kbd> <kbd>D</kbd> · <kbd>W</kbd> muelle · <kbd>S</kbd> VITRO &nbsp;|&nbsp; <span class="p2">J2</span> <kbd>←</kbd> <kbd>→</kbd> · <kbd>↑</kbd> muelle · <kbd>↓</kbd> VITRO'
-        : '<kbd>←</kbd> <kbd>→</kbd> Flippers · <kbd>Espacio</kbd> Muelle · <kbd>S</kbd> VITRO';
+        : '<kbd>←</kbd> / <kbd>A</kbd> izquierdo · <kbd>→</kbd> / <kbd>D</kbd> derecho · <kbd>Espacio</kbd> / <kbd>W</kbd> / <kbd>↑</kbd> muelle';
     this.hudLayer.classList.toggle('layer--versus', mode === 'versus');
     this.hideGameOver();
     return this.#show(this.hudLayer);

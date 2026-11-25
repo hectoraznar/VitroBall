@@ -123,11 +123,13 @@ function startGame() {
   session.vitro = Array.from({ length: layout.players }, () => ({ cooldown: 0, tilt: 0, shakes: [] }));
 
   releaseAllFlippers();
-  // La bola no sale hasta que se confirman los estilos.
+  // En solitario no hay estilos ni habilidades: empieza el pinball directamente.
+  // En multijugador se conserva el selector de estilos y su funcionamiento original.
   physics.buildLevel(layout, currentLevel.meshes, { server, serving: false });
   sceneManager.setBallTrail(false);
   ui.hideGameOver();
-  ui.showStylePicker(playerStyles.slice(0, layout.players));
+  if (layout.mode === 'solo') beginPlay();
+  else ui.showStylePicker(playerStyles.slice(0, layout.players));
   refreshHud();
 }
 
@@ -140,6 +142,7 @@ function beginPlay() {
 
 /** Usa la habilidad VITRO de un jugador. */
 function useVitro(player) {
+  if (session.mode === 'solo') return;
   const state = session.vitro[player];
   if (!session.started || session.over || !state || state.cooldown > 0 || state.tilt > 0) return;
   const style = playerStyles[player];
@@ -164,7 +167,7 @@ function useVitro(player) {
 
 /** Cuenta atrás de habilidades y TILT (cada frame en partida). */
 function tickVitro(dt) {
-  if (!session.started) return;
+  if (!session.started || session.mode === 'solo') return;
   session.time += dt;
   if (session.ghost > 0) {
     session.ghost -= dt;
@@ -443,8 +446,6 @@ const FLIPPER_KEYS = {
     Space: { player: 0, part: 'plunger' },
     KeyW: { player: 0, part: 'plunger' },
     ArrowUp: { player: 0, part: 'plunger' },
-    KeyS: { player: 0, part: 'vitro' },
-    ArrowDown: { player: 0, part: 'vitro' },
   },
   // Teclas de la presentación: J1 A/D/W/S, J2 flechas.
   versus: {
