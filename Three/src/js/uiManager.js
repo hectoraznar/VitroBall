@@ -95,7 +95,6 @@ export class UIManager {
    * @param {{
    *   onSelectMachine: (id: string) => void,
    *   onHoverMachine: (id: string|null) => void,
-   *   onOpenPage: (page: 'HOW_TO_PLAY'|'HISTORY') => void,
    *   onPlayMachine: (id: string) => void,
    *   onBackToMenu: () => void,
    *   onExitGame: () => void,
@@ -107,6 +106,8 @@ export class UIManager {
     this.callbacks = callbacks;
     this.loading = null;
     this.labels = new Map(); // id -> HTMLElement
+    this.labelSizes = new Map(); // id -> { width, height } medidos en este viewport
+    this.labelSizesViewport = -1;
 
     this.menuLayer = this.#buildMenu();
     this.pageLayer = this.#buildPage();
@@ -167,19 +168,6 @@ export class UIManager {
       layer.append(label);
     }
 
-    const nav = document.createElement('nav');
-    nav.className = 'menu-nav';
-    nav.setAttribute('aria-label', 'Menú principal');
-    nav.innerHTML = `
-      <button type="button" class="btn" data-page="HOW_TO_PLAY">Cómo Jugar</button>
-      <button type="button" class="btn" data-page="HISTORY">Historia</button>
-    `;
-    nav.addEventListener('click', (event) => {
-      const page = event.target.closest('[data-page]')?.dataset.page;
-      if (page) this.callbacks.onOpenPage(page);
-    });
-    layer.append(nav);
-
     return layer;
   }
 
@@ -192,14 +180,79 @@ export class UIManager {
   }
 
   /**
-   * Coloca la etiqueta de una máquina en coordenadas de pantalla.
-   * Se llama cada frame mientras el menú está activo.
+   * Coloca las etiquetas de las máquinas en pantalla. Si al alejar la cámara
+   * se solapan, se reducen un poco y se separan hacia los lados manteniendo
+   * su anclaje vertical sobre cada máquina.
+   * @param {{ id: string, x: number, y: number, visible: boolean }[]} entries
    */
-  setMachineLabelPosition(id, x, y, visible) {
-    const label = this.labels.get(id);
-    if (!label) return;
-    label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
-    label.style.visibility = visible ? 'visible' : 'hidden';
+  setMachineLabelPositions(entries) {
+    const gap = 12; // píxeles libres entre etiquetas
+    const minScale = 0.75;
+    const viewportWidth = window.innerWidth;
+    const items = [];
+
+    // Medir las etiquetas fuerza un reflujo, así que solo se hace al cambiar
+    // el ancho de la ventana (el tamaño depende del font-size en vw).
+    if (this.labelSizesViewport !== viewportWidth || this.labelSizes.size === 0) {
+      this.labelSizesViewport = viewportWidth;
+      this.labelSizes.clear();
+      for (const [id, label] of this.labels) {
+        this.labelSizes.set(id, { width: label.offsetWidth, height: label.offsetHeight });
+      }
+    }
+
+    for (const entry of entries) {
+      const label = this.labels.get(entry.id);
+      if (!label) continue;
+      const size = this.labelSizes.get(entry.id) ?? { width: label.offsetWidth, height: label.offsetHeight };
+      items.push({
+        ...entry,
+        label,
+        width: size.width,
+        height: size.height,
+      });
+    }
+
+    // Solo las etiquetas visibles participan en el reparto horizontal.
+    const visible = items.filter((item) => item.visible).sort((a, b) => a.x - b.x);
+    let scale = 1;
+    for (let i = 1; i < visible.length; i++) {
+      const prev = visible[i - 1];
+      const next = visible[i];
+      const spacing = next.x - prev.x;
+      const needed = (prev.width + next.width) / 2 + gap;
+      if (spacing <= 0) continue;
+      scale = Math.min(scale, spacing / needed);
+    }
+    scale = Math.max(minScale, Math.min(1, scale));
+
+    // Reparte las etiquetas de izquierda a derecha y recentra el grupo para
+    // que la separación extra quede simétrica respecto a las máquinas.
+    const centers = visible.map((item) => item.x);
+    for (let i = 1; i < visible.length; i++) {
+      const prev = visible[i - 1];
+      const next = visible[i];
+      const minCenter = centers[i - 1] + ((prev.width + next.width) / 2) * scale + gap;
+      centers[i] = Math.max(centers[i], minCenter);
+    }
+    const shift = centers.reduce((sum, center, i) => sum + center - visible[i].x, 0) / (centers.length || 1);
+    const margin = 12;
+    centers.forEach((center, i) => {
+      const halfWidth = (visible[i].width * scale) / 2;
+      const leftLimit = margin + halfWidth;
+      const rightLimit = viewportWidth - margin - halfWidth;
+      const x = leftLimit <= rightLimit ? Math.min(Math.max(center - shift, leftLimit), rightLimit) : viewportWidth / 2;
+      visible[i].label.style.transform =
+        `translate(${x.toFixed(1)}px, ${visible[i].y.toFixed(1)}px) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
+      visible[i].label.style.visibility = 'visible';
+    });
+
+    for (const item of items) {
+      if (item.visible) continue;
+      item.label.style.transform =
+        `translate(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px) translate(-50%, -100%)`;
+      item.label.style.visibility = 'hidden';
+    }
   }
 
   // ------------------------------------------------------------------------
