@@ -1,10 +1,20 @@
 /**
  * src/js/uiManager.js
+ * ---------------------------------------------------------------------------
+ * Toda la interfaz HTML/CSS superpuesta al canvas: pantalla de carga, menú
+ * (etiquetas sobre las máquinas + botones), páginas a pantalla completa y HUD.
+ *
+ * Regla de oro: este archivo NO importa Three.js ni Cannon. Solo recibe datos
+ * (posiciones en píxeles, puntuaciones) y avisa con callbacks cuando el
+ * usuario hace algo. Quien decide qué ocurre es main.js.
+ * ---------------------------------------------------------------------------
  */
+
 import { LoadingScreen } from './loadingScreen.js';
 
-const FADE_MS = 300;
+const FADE_MS = 300; // debe coincidir con la transición de opacidad de .layer en style.css
 
+/** Explicación de los estilos y su habilidad (común a los dos modos). */
 const VITRO_HELP = `
   <h3 class="page__subtitle">¡VITRO! — habilidades</h3>
   <ul class="rules">
@@ -14,7 +24,9 @@ const VITRO_HELP = `
   </ul>
 `;
 
+/** Contenido de las páginas a pantalla completa (texto provisional, edítalo a tu gusto). */
 const PAGES = {
+  // Las pestañas [data-mode] cambian de panel y los botones [data-play] arrancan esa máquina.
   HOW_TO_PLAY: {
     title: 'Cómo jugar',
     html: `
@@ -78,11 +90,23 @@ const PAGES = {
 };
 
 export class UIManager {
+  /**
+   * @param {HTMLElement} root  Contenedor #ui-root
+   * @param {{
+   *   onSelectMachine: (id: string) => void,
+   *   onHoverMachine: (id: string|null) => void,
+   *   onOpenPage: (page: 'HOW_TO_PLAY'|'HISTORY') => void,
+   *   onPlayMachine: (id: string) => void,
+   *   onBackToMenu: () => void,
+   *   onExitGame: () => void,
+   *   onRestart: () => void,
+   * }} callbacks
+   */
   constructor(root, callbacks) {
     this.root = root;
     this.callbacks = callbacks;
     this.loading = null;
-    this.labels = new Map();
+    this.labels = new Map(); // id -> HTMLElement
 
     this.menuLayer = this.#buildMenu();
     this.pageLayer = this.#buildPage();
@@ -90,14 +114,40 @@ export class UIManager {
     root.append(this.menuLayer, this.pageLayer, this.hudLayer);
   }
 
-  showLoading() { this.loading = new LoadingScreen(this.root); this.loading.start(); }
-  setLoadingProgress(progress) { this.loading?.setProgress(progress); }
-  async hideLoading() { await this.loading?.hide(); this.loading = null; }
-  revealScene() { document.body.classList.add('scene-ready'); }
-  setCursor(cursor) { document.body.style.cursor = cursor; }
+  // ------------------------------------------------------------------------
+  // Pantalla de carga
+  // ------------------------------------------------------------------------
+
+  showLoading() {
+    this.loading = new LoadingScreen(this.root);
+    this.loading.start();
+  }
+
+  setLoadingProgress(progress) {
+    this.loading?.setProgress(progress);
+  }
+
+  async hideLoading() {
+    await this.loading?.hide();
+    this.loading = null;
+  }
+
+  /** Muestra el canvas 3D con un fundido (el CSS hace la transición). */
+  revealScene() {
+    document.body.classList.add('scene-ready');
+  }
+
+  setCursor(cursor) {
+    document.body.style.cursor = cursor;
+  }
+
+  // ------------------------------------------------------------------------
+  // Menú principal
+  // ------------------------------------------------------------------------
 
   #buildMenu() {
     const layer = this.#createLayer('menu');
+
     const machines = [
       { id: 'machine1', text: 'Solitario' },
       { id: 'machine2', text: 'Multijugador' },
@@ -116,6 +166,7 @@ export class UIManager {
       this.labels.set(id, label);
       layer.append(label);
     }
+
     const nav = document.createElement('nav');
     nav.className = 'menu-nav';
     nav.setAttribute('aria-label', 'Menú principal');
@@ -128,18 +179,32 @@ export class UIManager {
       if (page) this.callbacks.onOpenPage(page);
     });
     layer.append(nav);
+
     return layer;
   }
 
-  showMenu() { return this.#show(this.menuLayer); }
-  hideMenu() { return this.#hide(this.menuLayer); }
+  showMenu() {
+    return this.#show(this.menuLayer);
+  }
 
+  hideMenu() {
+    return this.#hide(this.menuLayer);
+  }
+
+  /**
+   * Coloca la etiqueta de una máquina en coordenadas de pantalla.
+   * Se llama cada frame mientras el menú está activo.
+   */
   setMachineLabelPosition(id, x, y, visible) {
     const label = this.labels.get(id);
     if (!label) return;
     label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
     label.style.visibility = visible ? 'visible' : 'hidden';
   }
+
+  // ------------------------------------------------------------------------
+  // Páginas a pantalla completa (Cómo jugar / Historia)
+  // ------------------------------------------------------------------------
 
   #buildPage() {
     const layer = this.#createLayer('page');
@@ -153,6 +218,8 @@ export class UIManager {
       </article>
     `;
     layer.querySelector('.page__back').addEventListener('click', () => this.callbacks.onBackToMenu());
+
+    // Selector de modo y botones "Jugar" de la página Cómo jugar (el contenido se regenera en showPage).
     layer.querySelector('.page__body').addEventListener('click', (event) => {
       const tab = event.target.closest('[data-mode]');
       if (tab) this.#selectMode(tab.dataset.mode);
@@ -172,6 +239,7 @@ export class UIManager {
     this.pageLayer.querySelector('.page__back').focus({ preventScroll: true });
   }
 
+  /** Muestra el panel de un modo en la página Cómo jugar (no hace nada en otras páginas). */
   #selectMode(mode) {
     this.pageLayer.querySelectorAll('[data-mode]').forEach((tab) => {
       tab.setAttribute('aria-selected', String(tab.dataset.mode === mode));
@@ -181,7 +249,13 @@ export class UIManager {
     });
   }
 
-  hidePage() { return this.#hide(this.pageLayer); }
+  hidePage() {
+    return this.#hide(this.pageLayer);
+  }
+
+  // ------------------------------------------------------------------------
+  // HUD de partida
+  // ------------------------------------------------------------------------
 
   #buildHud() {
     const layer = this.#createLayer('hud');
@@ -206,11 +280,6 @@ export class UIManager {
         </p>
         <button type="button" class="btn btn--play" data-action="start">¡A jugar!</button>
       </div>
-      <div class="hud__multiplier" hidden>
-        <span class="hud__multiplier-label">Multiplicador</span>
-        <span class="hud__multiplier-value">x1</span>
-        <span class="hud__multiplier-time">0s</span>
-      </div>
     `;
     layer.querySelector('[data-action="start"]').addEventListener('click', () => this.callbacks.onStart());
     layer.querySelector('.styles__rows').addEventListener('click', (event) => {
@@ -226,6 +295,7 @@ export class UIManager {
     return layer;
   }
 
+  /** @param {{ players: number, mode: 'solo'|'versus' }} info */
   showHud({ players, mode }) {
     const scores = this.hudLayer.querySelector('.hud__scores');
     scores.innerHTML = Array.from(
@@ -270,6 +340,11 @@ export class UIManager {
     });
   }
 
+  /**
+   * Estado VITRO de cada jugador: lista, recargando o en TILT.
+   * Se llama cada frame, así que solo toca el DOM si el texto cambia.
+   * @param {{ cooldown: number, tilt: number }[]} states
+   */
   updateVitro(states) {
     this.hudLayer.querySelectorAll('.score__vitro').forEach((el, i) => {
       const { cooldown, tilt } = states[i];
@@ -343,6 +418,7 @@ export class UIManager {
     if (label) label.textContent = `Jugador ${player + 1} · ${style === 'ninja' ? 'Ninja' : 'Default'}`;
   }
 
+  /** Panel de fin de partida. @param {{ title: string, text: string }} result */
   showGameOver({ title, text }) {
     const panel = this.hudLayer.querySelector('.hud__over');
     panel.querySelector('.hud__over-title').textContent = title;
@@ -359,6 +435,10 @@ export class UIManager {
     return this.#hide(this.hudLayer);
   }
 
+  // ------------------------------------------------------------------------
+  // Utilidades de capas
+  // ------------------------------------------------------------------------
+
   #createLayer(name) {
     const layer = document.createElement('section');
     layer.className = `layer layer--${name}`;
@@ -368,7 +448,7 @@ export class UIManager {
 
   #show(layer) {
     layer.hidden = false;
-    void layer.offsetWidth;
+    void layer.offsetWidth; // fuerza el reflow para que la transición de opacidad se dispare
     layer.classList.add('is-visible');
   }
 

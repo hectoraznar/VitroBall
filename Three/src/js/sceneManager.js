@@ -15,16 +15,27 @@
  * carga, se dibujan los placeholders de siempre (cajas, cilindros y esferas).
  * ---------------------------------------------------------------------------
  */
+
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
+// ===========================================================================
+// Constantes y paleta neón
+// ===========================================================================
+
 export const MACHINE_IDS = ['machine1', 'machine2'];
 
 export const PALETTE = Object.freeze({
-  space: 0x06041a, panel: 0x1c1558, cyan: 0x35f0ff, magenta: 0xff3df2,
-  amber: 0xffc247, violet: 0x8a5cff, blue: 0x6c7cff, red: 0xff4d6d, pink: 0xe58cff,
-  green: 0x00ff88, white: 0xffffff
+  space: 0x06041a,
+  panel: 0x1c1558,
+  cyan: 0x35f0ff,
+  magenta: 0xff3df2,
+  amber: 0xffc247,
+  violet: 0x8a5cff,
+  blue: 0x6c7cff,
+  red: 0xff4d6d,
+  pink: 0xe58cff,
 });
 
 /*
@@ -38,6 +49,13 @@ const TABLE = Object.freeze({ width: 17.45, length: 25.9 }); // mesa de UN jugad
 const WALL_HEIGHT = 1.5;
 const WALL_THICKNESS = 0.5;
 
+// ===========================================================================
+// Layouts de nivel (datos puros).
+// El SceneManager los usa para crear meshes y physics.js para crear cuerpos.
+// Coordenadas [x, z] sobre la mesa; el centro de la mesa es (0, 0).
+// ===========================================================================
+
+/** Pared recta entre dos puntos [x, z]. */
 function wallBetween(id, [x1, z1], [x2, z2]) {
   const dx = x2 - x1;
   const dz = z2 - z1;
@@ -45,12 +63,13 @@ function wallBetween(id, [x1, z1], [x2, z2]) {
     id,
     pos: [(x1 + x2) / 2, WALL_HEIGHT / 2, (z1 + z2) / 2],
     size: [Math.hypot(dx, dz) + WALL_THICKNESS * 0.5, WALL_HEIGHT, WALL_THICKNESS],
-    rotY: -Math.atan2(dz, dx),
+    rotY: -Math.atan2(dz, dx), // mismo convenio de giro en Three.js y Cannon
   };
 }
 
+/** Flipper con el pivote en `pivot` [x, z]. El derecho es el espejo exacto del izquierdo. */
 function flipperDef(side, pivot, length = 1.9) {
-  const rest = side === 'left' ? -0.52 : 0.52;
+  const rest = side === 'left' ? -0.52 : 0.52; // ~30° hacia abajo
   return { side, pivot, length, thickness: 0.5, restAngle: rest, activeAngle: -rest };
 }
 
@@ -197,7 +216,10 @@ function placeHalf(def, { player, side, accent }) {
   const swap = { left: 'right', right: 'left' };
 
   return {
-    player, side, accent, centerX: px(-TABLE.width / 2),
+    player,
+    side,
+    accent,
+    centerX: px(-TABLE.width / 2),
     flipperMidX: (px(def.flippers[0].pivot[0]) + px(def.flippers[1].pivot[0])) / 2,
     lane: def.lane.map(px).sort((a, b) => a - b),
     laneTop: def.laneTop,
@@ -216,9 +238,8 @@ function placeHalf(def, { player, side, accent }) {
       })),
     ],
     bumpers: def.bumpers.map((b) => ({ ...b, id: tag(b.id), pos: point(b.pos), color: b.color ?? accent })),
-    boosts: def.boosts.map((b) => ({ ...b, id: tag(b.id), pos: point(b.pos), rotY: mirror ? -b.rotY : b.rotY })),
     flippers: def.flippers.map((f) => {
-      const s = mirror ? swap[f.side] : f.side;
+      const s = mirror ? swap[f.side] : f.side; // en espejo el izquierdo pasa a ser el derecho
       return { ...flipperDef(s, point(f.pivot), f.length), id: tag(`flipper-${s}`), player, color: accent };
     }),
     plunger: { id: tag('plunger'), player, pos: point(def.plunger), width: def.plungerWidth, color: PALETTE.pink },
@@ -243,16 +264,13 @@ function createLayout({ id, name, mode, accent, halves, model, extraBumpers = []
     table: { width, length: TABLE.length },
     halves: halves.map(({ player, side, accent, centerX, flipperMidX, lane, laneTop, spawn, boost, padSpots }) => ({ player, side, accent, centerX, flipperMidX, lane, laneTop, spawn, boost, padSpots })),
     walls: [
-      outer('wall-left', -hw - T / 2), outer('wall-right', hw + T / 2),
+      outer('wall-left', -hw - T / 2),
+      outer('wall-right', hw + T / 2),
       { id: 'wall-top', pos: [0, WALL_HEIGHT / 2, -hl - T / 2], size: [width + T * 2, WALL_HEIGHT, T], rotY: 0, rail: true },
-      ...halves.flatMap((half) => half.walls), ...extraWalls,
+      ...halves.flatMap((half) => half.walls),
+      ...extraWalls,
     ],
     bumpers: [...halves.flatMap((half) => half.bumpers), ...extraBumpers],
-    // Aquí unimos los boosts de las mitades (si los hubiera) con los extras
-    boosts: [
-      ...halves.flatMap((half) => half.boosts || []),
-      ...extraBoosts
-    ],
     flippers: halves.flatMap((half) => half.flippers),
     plungers: halves.map((half) => half.plunger),
     ball: { radius: 0.35 },
@@ -298,6 +316,10 @@ export const LEVEL_LAYOUTS = Object.freeze({
   }),
 });
 
+// ===========================================================================
+// Utilidades
+// ===========================================================================
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Libera lo creado para un nivel. Lo marcado con userData.shared es del modelo cargado y se reutiliza. */
@@ -313,13 +335,17 @@ function disposeObject(root) {
   });
 }
 
+// ===========================================================================
+// SceneManager
+// ===========================================================================
+
 export class SceneManager {
-  #machines = new Map();
+  #machines = new Map(); // id -> { id, group, mesh, material, basePosition, hover, hoverTarget }
   #pickables = [];
-  #level = null;
-  #mode = 'menu';
+  #level = null; // { machineId, group, bumpers: Map<id, { material, ring, flash }> }
+  #mode = 'menu'; // 'menu' | 'flying' | 'game'  (decide cómo reaccionar al resize)
   #activeMachineId = null;
-  #cameraFlight = null;
+  #cameraFlight = null; // { tween, resolve }
   #helperCamera = new THREE.PerspectiveCamera();
   #raycaster = new THREE.Raycaster();
   #tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -335,10 +361,12 @@ export class SceneManager {
   #built = false;
   models = {}; // .glb cargados: machine1, machine2, inside1, inside2 (null si fallan)
 
+  /** @param {{ aspect: number }} options */
   constructor({ aspect }) {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(PALETTE.space);
     this.scene.fog = new THREE.Fog(PALETTE.space, 45, 170);
+
     this.camera = new THREE.PerspectiveCamera(50, aspect, 0.1, 600);
     this.#setupLights();
   }
@@ -432,15 +460,27 @@ export class SceneManager {
     onProgress(1);
   }
 
+  // ------------------------------------------------------------------------
+  // Escena del menú
+  // ------------------------------------------------------------------------
+
   #setupLights() {
     this.scene.add(new THREE.AmbientLight(0x7a6cff, 1.1));
-    const key = new THREE.DirectionalLight(0xdde6ff, 2.2); key.position.set(8, 20, 14); this.scene.add(key);
-    const rim = new THREE.DirectionalLight(PALETTE.magenta, 1.2); rim.position.set(-12, 8, -10); this.scene.add(rim);
+
+    const key = new THREE.DirectionalLight(0xdde6ff, 2.2);
+    key.position.set(8, 20, 14);
+    this.scene.add(key);
+
+    const rim = new THREE.DirectionalLight(PALETTE.magenta, 1.2);
+    rim.position.set(-12, 8, -10);
+    this.scene.add(rim);
   }
 
   #buildMenuScene() {
     if (this.#built) return;
     this.#built = true;
+
+    // Rejilla neón que da sensación de plataforma espacial.
     const grid = new THREE.GridHelper(180, 90, PALETTE.magenta, 0x2a1f6b);
     grid.position.y = -2.4;
     grid.material.transparent = true;
@@ -461,26 +501,49 @@ export class SceneManager {
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const tint = [new THREE.Color(0xffffff), new THREE.Color(0xbfe9ff), new THREE.Color(0xffd0fb)];
+
     for (let i = 0; i < count; i++) {
-      const radius = 140 + Math.random() * 180; const theta = Math.random() * Math.PI * 2; const phi = Math.acos(2 * Math.random() - 1);
+      // Punto aleatorio sobre una cáscara esférica, lejos de la cámara.
+      const radius = 140 + Math.random() * 180;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
       positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
       positions[i * 3 + 1] = radius * Math.cos(phi);
       positions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
       tint[i % 3].toArray(colors, i * 3);
     }
+
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    this.#stars = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 1.6, vertexColors: true, sizeAttenuation: true, fog: false, transparent: true, opacity: 0.9, depthWrite: false }));
+
+    this.#stars = new THREE.Points(
+      geometry,
+      new THREE.PointsMaterial({ size: 1.6, vertexColors: true, sizeAttenuation: true, fog: false, transparent: true, opacity: 0.9, depthWrite: false })
+    );
     this.scene.add(this.#stars);
   }
 
   #createPlanet() {
-    const group = new THREE.Group(); group.position.set(-70, 30, -150);
-    group.add(new THREE.Mesh(new THREE.SphereGeometry(16, 40, 40), new THREE.MeshStandardMaterial({ color: 0x2b1a78, emissive: PALETTE.violet, emissiveIntensity: 0.35, roughness: 0.8, fog: false })));
-    const ring = new THREE.Mesh(new THREE.RingGeometry(21, 30, 80), new THREE.MeshBasicMaterial({ color: PALETTE.magenta, side: THREE.DoubleSide, transparent: true, opacity: 0.45, fog: false }));
-    ring.rotation.x = Math.PI / 2.4; group.add(ring);
-    this.#planet = group; this.scene.add(group);
+    const group = new THREE.Group();
+    group.position.set(-70, 30, -150);
+
+    group.add(
+      new THREE.Mesh(
+        new THREE.SphereGeometry(16, 40, 40),
+        new THREE.MeshStandardMaterial({ color: 0x2b1a78, emissive: PALETTE.violet, emissiveIntensity: 0.35, roughness: 0.8, fog: false })
+      )
+    );
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(21, 30, 80),
+      new THREE.MeshBasicMaterial({ color: PALETTE.magenta, side: THREE.DoubleSide, transparent: true, opacity: 0.45, fog: false })
+    );
+    ring.rotation.x = Math.PI / 2.4;
+    group.add(ring);
+
+    this.#planet = group;
+    this.scene.add(group);
   }
 
   /**
@@ -551,12 +614,28 @@ export class SceneManager {
     });
   }
 
+  // ------------------------------------------------------------------------
+  // Interacción (raycasting) y proyección a pantalla
+  // ------------------------------------------------------------------------
+
+  /**
+   * ¿Qué máquina hay bajo el cursor?
+   * @param {number} ndcX  -1..1
+   * @param {number} ndcY  -1..1
+   * @returns {string|null}
+   */
   pick(ndcX, ndcY) {
     this.#raycaster.setFromCamera({ x: ndcX, y: ndcY }, this.camera);
-    const hits = this.#raycaster.intersectObjects(this.#pickables, true);
+    const hits = this.#raycaster.intersectObjects(this.#pickables, false);
     return hits[0]?.object.userData.machineId ?? null;
   }
 
+  /**
+   * Punto de la mesa bajo el cursor/dedo, en coordenadas del layout ([x, z]
+   * con el centro de la mesa en 0,0). Sirve para saber qué flipper se toca
+   * sin depender de cómo esté girada la cámara.
+   * @returns {{ x: number, z: number } | null}
+   */
   pickTablePoint(ndcX, ndcY) {
     if (!this.#level) return null;
     this.#raycaster.setFromCamera({ x: ndcX, y: ndcY }, this.camera);
@@ -566,8 +645,17 @@ export class SceneManager {
     return { x: hit.x - origin.x, z: hit.z - origin.z };
   }
 
-  setHovered(id) { for (const machine of this.#machines.values()) machine.hoverTarget = machine.id === id ? 1 : 0; }
+  /** Resalta una máquina (null = ninguna). */
+  setHovered(id) {
+    for (const machine of this.#machines.values()) {
+      machine.hoverTarget = machine.id === id ? 1 : 0;
+    }
+  }
 
+  /**
+   * Posición en píxeles del punto de anclaje de la etiqueta de una máquina.
+   * La UI usa este dato para colocar el texto HTML encima del placeholder.
+   */
   projectToScreen(id, width, height) {
     const machine = this.#machines.get(id);
     if (!machine) return { x: 0, y: 0, visible: false };
@@ -581,13 +669,26 @@ export class SceneManager {
     };
   }
 
+  // ------------------------------------------------------------------------
+  // Cámara
+  // ------------------------------------------------------------------------
+
+  /** Pose de la cámara en el menú: encuadra las dos máquinas (también en móvil vertical). */
   #getMenuPose() {
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const distForWidth = 13.5 / (tanHalf * this.camera.aspect);
     const distance = Math.max(20, distForWidth);
-    return { position: new THREE.Vector3(0, distance * 0.35, distance), target: new THREE.Vector3(0, 0.5, 0), up: new THREE.Vector3(0, 1, 0) };
+    return {
+      position: new THREE.Vector3(0, distance * 0.35, distance),
+      target: new THREE.Vector3(0, 0.5, 0),
+      up: new THREE.Vector3(0, 1, 0),
+    };
   }
 
+  /**
+   * Pose cenital (vista de pájaro) sobre la mesa de una máquina.
+   * En multijugador la mesa es doble de ancha: J1 a la izquierda y J2 a la derecha.
+   */
   #getTopDownPose(machineId) {
     const base = this.#machines.get(machineId).basePosition;
     const { table } = LEVEL_LAYOUTS[machineId];
@@ -619,31 +720,67 @@ export class SceneManager {
     }
     const heightForLength = (table.length / 2 + 3) / tanHalf;
     const heightForWidth = (table.width / 2 + 1.5) / (tanHalf * this.camera.aspect);
-    return { position: new THREE.Vector3(base.x, Math.max(heightForLength, heightForWidth), 0), target: new THREE.Vector3(base.x, 0, 0), up: new THREE.Vector3(0, 0, -1) };
+    return {
+      position: new THREE.Vector3(base.x, Math.max(heightForLength, heightForWidth), 0),
+      target: new THREE.Vector3(base.x, 0, 0),
+      up: new THREE.Vector3(0, 0, -1), // -Z queda arriba en pantalla
+    };
   }
 
   #poseQuaternion({ position, target, up }) {
-    this.#helperCamera.position.copy(position); this.#helperCamera.up.copy(up); this.#helperCamera.lookAt(target); return this.#helperCamera.quaternion.clone();
+    this.#helperCamera.position.copy(position);
+    this.#helperCamera.up.copy(up);
+    this.#helperCamera.lookAt(target);
+    return this.#helperCamera.quaternion.clone();
   }
 
-  #snapCamera(pose) { this.camera.up.copy(pose.up); this.camera.position.copy(pose.position); this.camera.quaternion.copy(this.#poseQuaternion(pose)); }
+  #snapCamera(pose) {
+    this.camera.up.copy(pose.up);
+    this.camera.position.copy(pose.position);
+    this.camera.quaternion.copy(this.#poseQuaternion(pose));
+  }
 
+  /**
+   * Animación de cámara con GSAP. Interpola posición (lerp) y orientación
+   * (slerp), lo que funciona incluso al pasar a una vista totalmente vertical.
+   * @returns {Promise<boolean>} true si llegó al destino, false si se interrumpió.
+   */
   #flyCamera(pose, duration, ease = 'power3.inOut') {
-    this.#killCameraFlight(); this.#mode = 'flying';
-    const startPos = this.camera.position.clone(); const startQuat = this.camera.quaternion.clone();
-    const endQuat = this.#poseQuaternion(pose); const progress = { t: 0 };
+    this.#killCameraFlight();
+    this.#mode = 'flying';
+
+    const startPos = this.camera.position.clone();
+    const startQuat = this.camera.quaternion.clone();
+    const endQuat = this.#poseQuaternion(pose);
+    const progress = { t: 0 };
+
     return new Promise((resolve) => {
       const tween = gsap.to(progress, {
-        t: 1, duration, ease,
-        onUpdate: () => { this.camera.position.lerpVectors(startPos, pose.position, progress.t); this.camera.quaternion.slerpQuaternions(startQuat, endQuat, progress.t); },
-        onComplete: () => { this.#snapCamera(pose); this.#cameraFlight = null; resolve(true); },
+        t: 1,
+        duration,
+        ease,
+        onUpdate: () => {
+          this.camera.position.lerpVectors(startPos, pose.position, progress.t);
+          this.camera.quaternion.slerpQuaternions(startQuat, endQuat, progress.t);
+        },
+        onComplete: () => {
+          this.#snapCamera(pose);
+          this.#cameraFlight = null;
+          resolve(true);
+        },
       });
       this.#cameraFlight = { tween, resolve };
     });
   }
 
-  #killCameraFlight() { if (!this.#cameraFlight) return; this.#cameraFlight.tween.kill(); this.#cameraFlight.resolve(false); this.#cameraFlight = null; }
+  #killCameraFlight() {
+    if (!this.#cameraFlight) return;
+    this.#cameraFlight.tween.kill();
+    this.#cameraFlight.resolve(false);
+    this.#cameraFlight = null;
+  }
 
+  /** Entrada desde la pantalla de carga: la cámara se acerca a las máquinas. */
   async playIntro() {
     const pose = this.#getMenuPose();
     this.#snapCamera({ ...pose, position: pose.position.clone().multiplyScalar(2.1).setY(pose.position.y * 2.8) });
@@ -651,17 +788,41 @@ export class SceneManager {
     if (arrived) this.#mode = 'menu';
   }
 
-  async flyToMenu() { const arrived = await this.#flyCamera(this.#getMenuPose(), 1.8); if (arrived) this.#mode = 'menu'; }
-  async flyToMachine(machineId) { this.#activeMachineId = machineId; const arrived = await this.#flyCamera(this.#getTopDownPose(machineId), 2.2); if (arrived) this.#mode = 'game'; return arrived; }
+  /** Vuelve a la vista del menú. */
+  async flyToMenu() {
+    const arrived = await this.#flyCamera(this.#getMenuPose(), 1.8);
+    if (arrived) this.#mode = 'menu';
+  }
 
+  /** Vista de pájaro sobre la máquina elegida. */
+  async flyToMachine(machineId) {
+    this.#activeMachineId = machineId;
+    const arrived = await this.#flyCamera(this.#getTopDownPose(machineId), 2.2);
+    if (arrived) this.#mode = 'game';
+    return arrived;
+  }
+
+  /** Mantiene el encuadre correcto al redimensionar la ventana. */
   onResize(aspect) {
-    this.camera.aspect = aspect; this.camera.updateProjectionMatrix();
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
     if (this.#mode === 'menu') this.#snapCamera(this.#getMenuPose());
     else if (this.#mode === 'game' && this.#activeMachineId) this.#snapCamera(this.#getTopDownPose(this.#activeMachineId));
   }
 
+  // ------------------------------------------------------------------------
+  // Niveles (placeholders específicos de cada mesa)
+  // ------------------------------------------------------------------------
+
+  /**
+   * Construye la mesa de la máquina elegida. El cubo del menú se oculta y la
+   * mesa "se materializa" sobre él.
+   * @returns {Promise<{ ball: THREE.Object3D, flippers: Record<string, THREE.Object3D> }>}
+   *   Los meshes dinámicos, que physics.js sincronizará con sus cuerpos.
+   */
   async loadLevel(machineId) {
     this.unloadLevelImmediately();
+
     const layout = LEVEL_LAYOUTS[machineId];
     const machine = this.#machines.get(machineId);
     const { group, meshes, bumpers, ball, ballShadow, trail, ownedMaterials, launchers, boosts, pads, cabinet } = this.#buildLevelMeshes(layout);
@@ -669,17 +830,23 @@ export class SceneManager {
     group.position.copy(machine.basePosition);
     group.scale.setScalar(0.55);
     this.scene.add(group);
+    // Se ocultan todos los cubos del menú: la mesa doble es larga y podría taparse con el otro.
     for (const { group: cube } of this.#machines.values()) cube.visible = false;
     this.#level = { machineId, group, bumpers, ball, ballShadow, trail, ownedMaterials, launchers, boosts, pads, cabinet, holes: [] };
 
-    await new Promise((resolve) => { gsap.to(group.scale, { x: 1, y: 1, z: 1, duration: 0.7, ease: 'back.out(1.5)', onComplete: resolve }); });
+    await new Promise((resolve) => {
+      gsap.to(group.scale, { x: 1, y: 1, z: 1, duration: 0.7, ease: 'back.out(1.5)', onComplete: resolve });
+    });
     return meshes;
   }
 
+  /** Quita la mesa con una animación inversa y vuelve a mostrar el cubo del menú. */
   async unloadLevel() {
     if (!this.#level) return;
     const { group } = this.#level;
-    await new Promise((resolve) => { gsap.to(group.scale, { x: 0.55, y: 0.55, z: 0.55, duration: 0.6, ease: 'power2.in', onComplete: resolve }); });
+    await new Promise((resolve) => {
+      gsap.to(group.scale, { x: 0.55, y: 0.55, z: 0.55, duration: 0.6, ease: 'power2.in', onComplete: resolve });
+    });
     this.unloadLevelImmediately();
   }
 
@@ -695,23 +862,29 @@ export class SceneManager {
     for (const material of this.#level.ownedMaterials) material.dispose();
     for (const material of this.#glassMaterials.splice(0)) material.dispose();
     for (const { group: cube } of this.#machines.values()) cube.visible = true;
-    this.#level = null; this.#activeMachineId = null;
-    this.#activeMultiplierMesh = null;
+    this.#level = null;
+    this.#activeMachineId = null;
   }
 
-  flashBumper(id) { const bumper = this.#level?.bumpers.get(id); if (bumper) bumper.flash = 1; }
+  /** Destello de un bumper al recibir un golpe. */
+  flashBumper(id) {
+    const bumper = this.#level?.bumpers.get(id);
+    if (bumper) bumper.flash = 1;
+  }
+
+  /** Habilidad Ninja: activa/desactiva el rastro que deja la bola invisible. */
   setBallTrail(active) {
     const trail = this.#level?.trail;
     if (!trail) return;
     trail.active = active;
     trail.points.visible = active;
     if (active) {
+      // Se rellena con la posición actual para que el rastro no salga del origen.
       const { x, y, z } = this.#level.ball.position;
       for (let i = 0; i < trail.positions.length; i += 3) trail.positions.set([x, y, z], i);
       trail.points.geometry.attributes.position.needsUpdate = true;
     }
   }
-  flashPortal() { if (this.#level?.portal) this.#level.portal.flash = 1; }
 
   /**
    * Coloca una copia de la mesa de Blender en el grupo del nivel (rotación 90°,
@@ -1205,22 +1378,7 @@ export class SceneManager {
     const model = this.#placeTableModel(layout, group);
     const cabinet = this.#placeCabinet(layout, group, ownedMaterials);
 
-    const base = new THREE.Mesh(new THREE.BoxGeometry(layout.table.width + 1.4, 0.5, layout.table.length + 1.4), new THREE.MeshStandardMaterial({ color: 0x0d0a30, roughness: 0.9 }));
-    base.position.y = -0.25; group.add(base);
-    for (const half of layout.halves) {
-      const surface = new THREE.Mesh(new THREE.PlaneGeometry(TABLE.width, TABLE.length), new THREE.MeshStandardMaterial({ map: this.#makeTableTexture(half.accent), roughness: 0.6, metalness: 0.1 }));
-      surface.rotation.x = -Math.PI / 2; surface.position.set(half.centerX, 0.01, 0); group.add(surface);
-    }
-
-    let portal = null;
-    if (layout.core) {
-      const material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false });
-      const { pos, radius } = layout.core;
-      const mesh = new THREE.Mesh(new THREE.RingGeometry(radius * 0.8, radius, 40), material);
-      mesh.rotation.x = -Math.PI / 2; mesh.position.set(pos[0], 0.03, pos[1]);
-      group.add(mesh); portal = { material, mesh, flash: 0 };
-    }
-
+    // Materiales de pared por color (cada mesa lleva el de su jugador).
     const wallMaterials = new Map();
     const wallMaterialsFor = (color) => {
       if (!wallMaterials.has(color)) {
@@ -1231,6 +1389,7 @@ export class SceneManager {
       }
       return wallMaterials.get(color);
     };
+    // Raíles cromados como los de las máquinas reales.
     const railMaterial = new THREE.MeshStandardMaterial({ color: 0xd8dcf0, emissive: 0x2a2a44, metalness: 0.95, roughness: 0.22 });
 
     // --- Mesa ------------------------------------------------------------
@@ -1262,12 +1421,16 @@ export class SceneManager {
       const mesh = new THREE.Mesh(geometry, wallMaterial);
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry), edge));
       if (wall.rail) {
+        // Tubo a lo largo de la pared (su eje largo es X, salvo las paredes laterales, que van en Z).
         const alongZ = wall.size[2] > wall.size[0];
         const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, alongZ ? wall.size[2] : wall.size[0], 10), railMaterial);
         rail.rotation.set(alongZ ? Math.PI / 2 : 0, 0, alongZ ? 0 : Math.PI / 2);
-        rail.position.y = wall.size[1] / 2 + 0.12; mesh.add(rail);
+        rail.position.y = wall.size[1] / 2 + 0.12;
+        mesh.add(rail);
       }
-      mesh.position.set(...wall.pos); mesh.rotation.y = wall.rotY ?? 0; group.add(mesh);
+      mesh.position.set(...wall.pos);
+      mesh.rotation.y = wall.rotY ?? 0;
+      group.add(mesh);
     }
 
     // --- Bumpers (sides = polígono: triángulo, rombo...) y estrellas -------
@@ -1313,20 +1476,20 @@ export class SceneManager {
       }
       const body = new THREE.Mesh(new THREE.CylinderGeometry(def.radius, def.radius, 1.2, def.sides ?? 32), material);
       body.position.set(def.pos[0], 0.6, def.pos[1]);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(def.radius * 0.7, 0.07, 10, 40), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      ring.rotation.x = Math.PI / 2; ring.position.y = 0.62; body.add(ring);
-      group.add(body); bumpers.set(def.id, { material, ring, flash: 0 });
-    }
 
-    // --- BOOSTS ---
-    if (layout.boosts) {
-      for (const def of layout.boosts) {
-        let boostMesh = null;
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(def.radius * 0.7, 0.07, 10, 40),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.62;
+      body.add(ring);
 
       group.add(body);
       bumpers.set(def.id, { materials: [material], ring, baseScale: ring.scale.clone(), flash: 0 });
     }
 
+    // --- Flippers (grupo en el pivote; la caja se desplaza para girar sobre su extremo) ---
     const flipperMeshes = {};
     for (const def of layout.flippers) {
       const dir = def.side === 'left' ? 1 : -1;
@@ -1351,9 +1514,17 @@ export class SceneManager {
         new THREE.MeshStandardMaterial({ color: 0x2a1f6b, emissive: def.color, emissiveIntensity: 0.8, roughness: 0.4 })
       );
       arm.position.x = (dir * def.length) / 2;
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.9, 20), new THREE.MeshStandardMaterial({ color: 0x2a1f6b, emissive: def.color, emissiveIntensity: 1.2 }));
-      flipper.add(arm, cap); flipper.position.set(def.pivot[0], 0.4, def.pivot[1]); flipper.rotation.y = def.restAngle;
-      group.add(flipper); flipperMeshes[def.id] = flipper;
+
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.42, 0.9, 20),
+        new THREE.MeshStandardMaterial({ color: 0x2a1f6b, emissive: def.color, emissiveIntensity: 1.2 })
+      );
+
+      flipper.add(arm, cap);
+      flipper.position.set(def.pivot[0], 0.4, def.pivot[1]);
+      flipper.rotation.y = def.restAngle;
+      group.add(flipper);
+      flipperMeshes[def.id] = flipper;
     }
 
     // --- Bola --------------------------------------------------------------
@@ -1369,12 +1540,18 @@ export class SceneManager {
     ballShadow.visible = false;
     group.add(ballShadow);
 
+    // Rastro de la habilidad Ninja: últimas posiciones de la bola invisible.
     const TRAIL_POINTS = 60;
     const trailPositions = new Float32Array(TRAIL_POINTS * 3);
     const trailGeometry = new THREE.BufferGeometry();
     trailGeometry.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
-    const trailPoints = new THREE.Points(trailGeometry, new THREE.PointsMaterial({ color: PALETTE.amber, size: 0.22, transparent: true, opacity: 0.55, depthWrite: false }));
-    trailPoints.visible = false; trailPoints.frustumCulled = false; group.add(trailPoints);
+    const trailPoints = new THREE.Points(
+      trailGeometry,
+      new THREE.PointsMaterial({ color: PALETTE.amber, size: 0.22, transparent: true, opacity: 0.55, depthWrite: false })
+    );
+    trailPoints.visible = false;
+    trailPoints.frustumCulled = false;
+    group.add(trailPoints);
     const trail = { points: trailPoints, positions: trailPositions, active: false };
 
     // --- Lanzador: agujero negro en el fondo del carril (gira más rápido al cargar) ---
@@ -1425,38 +1602,83 @@ export class SceneManager {
 
     // Luz general: una por mesa, sobre su centro y con su color
     for (const half of layout.halves) {
-      const tableLight = new THREE.PointLight(half.accent, 220, 40, 2); tableLight.position.set(half.centerX, 10, 0); group.add(tableLight);
+      const tableLight = new THREE.PointLight(half.accent, 220, 40, 2);
+      tableLight.position.set(half.centerX, 10, 0);
+      group.add(tableLight);
     }
 
     return { group, meshes: { ball, flippers: flipperMeshes, plungers: plungerMeshes, movers }, bumpers, ball, ballShadow, trail, ownedMaterials, launchers, boosts, pads, cabinet };
   }
 
+  /** Textura de la mesa dibujada en un canvas: estrellas, rejilla y órbitas. */
   #makeTableTexture(accentHex) {
-    const width = 512; const height = 1024;
+    const width = 512;
+    const height = 1024;
     const canvas = document.createElement('canvas');
-    canvas.width = width; canvas.height = height;
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext('2d');
     const accent = `#${new THREE.Color(accentHex).getHexString()}`;
+
     const bg = ctx.createLinearGradient(0, 0, 0, height);
-    bg.addColorStop(0, '#1c1458'); bg.addColorStop(1, '#07041c');
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = accent; ctx.globalAlpha = 0.08; ctx.lineWidth = 1;
-    for (let p = 0; p <= width; p += 64) { ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, height); ctx.stroke(); }
-    for (let p = 0; p <= height; p += 64) { ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(width, p); ctx.stroke(); }
-    ctx.globalAlpha = 0.8; ctx.fillStyle = '#ffffff'; let seed = 7;
+    bg.addColorStop(0, '#1c1458');
+    bg.addColorStop(1, '#07041c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    // Rejilla tenue
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.08;
+    ctx.lineWidth = 1;
+    for (let p = 0; p <= width; p += 64) {
+      ctx.beginPath();
+      ctx.moveTo(p, 0);
+      ctx.lineTo(p, height);
+      ctx.stroke();
+    }
+    for (let p = 0; p <= height; p += 64) {
+      ctx.beginPath();
+      ctx.moveTo(0, p);
+      ctx.lineTo(width, p);
+      ctx.stroke();
+    }
+
+    // Estrellas (generador pseudoaleatorio fijo: la mesa siempre luce igual)
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = '#ffffff';
+    let seed = 7;
     const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < 90; i++) ctx.fillRect(rand() * width, rand() * height, 2, 2);
-    ctx.globalAlpha = 0.45; ctx.lineWidth = 3;
-    for (const radius of [90, 150, 210]) { ctx.beginPath(); ctx.arc(width / 2, 400, radius, 0, Math.PI * 2); ctx.stroke(); }
-    ctx.globalAlpha = 0.25; ctx.fillStyle = accent; ctx.beginPath(); ctx.arc(width / 2, 400, 46, 0, Math.PI * 2); ctx.fill();
+
+    // Órbitas concéntricas alrededor de un "planeta"
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 3;
+    for (const radius of [90, 150, 210]) {
+      ctx.beginPath();
+      ctx.arc(width / 2, 400, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(width / 2, 400, 46, 0, Math.PI * 2);
+    ctx.fill();
+
     const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
     return texture;
   }
 
+  // ------------------------------------------------------------------------
+  // Bucle
+  // ------------------------------------------------------------------------
+
+  /** Animaciones ambientales y efectos. No toca la física. */
   update(dt, elapsed) {
     if (this.#stars) this.#stars.rotation.y += dt * 0.004;
     if (this.#planet) this.#planet.rotation.y += dt * 0.02;
+
     let index = 0;
     for (const machine of this.#level ? [] : this.#machines.values()) {
       machine.hover += (machine.hoverTarget - machine.hover) * Math.min(1, dt * 8);
@@ -1466,6 +1688,7 @@ export class SceneManager {
       machine.glow.intensity = 120 * (1 + machine.hover * 1.5);
       index++;
     }
+
     if (this.#level) {
       for (const bumper of this.#level.bumpers.values()) {
         if (bumper.flash <= 0) continue;
@@ -1473,6 +1696,7 @@ export class SceneManager {
         for (const material of bumper.materials) material.emissiveIntensity = material.userData.baseEmissive * (1 + bumper.flash * 3.9);
         bumper.ring?.scale.copy(bumper.baseScale).multiplyScalar(1 + bumper.flash * 0.18);
       }
+
       const { trail, ball } = this.#level;
       if (trail.active) {
         trail.positions.copyWithin(3, 0, trail.positions.length - 3);
