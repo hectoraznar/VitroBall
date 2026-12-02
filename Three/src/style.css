@@ -450,50 +450,107 @@ kbd {
 /* --------------------------------------------------------------------------
    HUD de partida
    -------------------------------------------------------------------------- */
+/* Marcador como el del mueble arcade: franja neón con una pantalla de puntos
+   por jugador y sus vidas como LEDs rojos. */
 .hud__scores {
   position: absolute;
-  top: max(1rem, env(safe-area-inset-top));
+  top: max(0.6rem, env(safe-area-inset-top));
   left: 50%;
   display: flex;
-  gap: 0.8rem;
+  align-items: center;
+  gap: 1.4rem;
+  padding: 0.5rem 1.2rem;
   transform: translateX(-50%);
+  border: 1.5px solid rgba(255, 140, 250, 0.75);
+  border-radius: 0 0 1.1rem 1.1rem;
+  background: linear-gradient(180deg, rgba(150, 70, 220, 0.88), rgba(95, 40, 170, 0.82));
+  box-shadow: 0 0 18px rgba(255, 61, 242, 0.55), inset 0 0 14px rgba(255, 180, 255, 0.35);
 }
 
 .score {
-  min-width: 7.5rem;
-  padding: 0.45rem 1rem;
-  border: 1.5px solid rgba(243, 238, 255, 0.22);
-  border-radius: 0.8rem;
-  background: rgba(8, 5, 32, 0.72);
-  text-align: center;
-  opacity: 0.6;
-  transition: opacity 0.25s, border-color 0.25s, box-shadow 0.25s;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  opacity: 0.75;
+  transition: opacity 0.3s, filter 0.3s;
+}
+
+.layer--versus .score[data-player='1'] {
+  flex-direction: row-reverse;
 }
 
 .score.is-active {
   opacity: 1;
+  filter: drop-shadow(0 0 6px rgba(255, 220, 255, 0.6));
+}
+
+/* Pantalla del marcador (trapecio con borde claro, como en el modelo) */
+.score__screen {
+  min-width: 8.5rem;
+  padding: 0.3rem 1rem 0.35rem;
+  border: 2px solid rgba(220, 215, 255, 0.85);
+  border-radius: 0.45rem;
+  background: linear-gradient(180deg, rgba(40, 30, 110, 0.92), rgba(12, 8, 45, 0.95));
+  box-shadow: inset 0 0 10px rgba(140, 150, 255, 0.45), 0 0 8px rgba(200, 200, 255, 0.35);
+  text-align: center;
+  transform: perspective(240px) rotateX(10deg);
+  transition: border-color 0.3s, box-shadow 0.3s;
+}
+
+.score.is-boosted .score__screen {
   border-color: var(--neon-amber);
-  box-shadow: 0 0 16px rgba(255, 194, 71, 0.4);
+  box-shadow: inset 0 0 12px rgba(255, 194, 71, 0.45), 0 0 14px rgba(255, 194, 71, 0.6);
+}
+
+.score.is-nerfed .score__screen {
+  border-color: #ff4d6d;
 }
 
 .score__label {
   display: block;
-  font-size: 0.8rem;
+  font-size: 0.72rem;
   color: var(--ink-dim);
 }
 
 .score__value {
   display: block;
   font-family: var(--font-display);
-  font-size: 1.5rem;
+  font-size: 1.45rem;
+  line-height: 1.15;
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 8px rgba(200, 210, 255, 0.7);
 }
 
-.score__balls {
+.score__mult {
   display: block;
-  font-size: 0.85rem;
-  letter-spacing: 0.15em;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   color: var(--neon-amber);
+}
+
+.score.is-nerfed .score__mult {
+  color: #ff6b85;
+}
+
+/* Vidas: LEDs rojos */
+.score__balls {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.led {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: #4a1626;
+  box-shadow: inset 0 0 3px rgba(0, 0, 0, 0.6);
+  transition: background 0.4s, box-shadow 0.4s;
+}
+
+.led.is-on {
+  background: #ff3b4f;
+  box-shadow: 0 0 8px #ff3b4f, 0 0 16px rgba(255, 59, 79, 0.6);
 }
 
 /* Multijugador: cada marcador con el color de su jugador */
@@ -527,6 +584,50 @@ kbd {
 
 .hud__over[hidden] {
   display: none;
+}
+
+/* Paneles flotantes (estilo y fin de partida): entrada y salida suaves */
+.hud__over:not([hidden]) {
+  animation: panel-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hud__over.is-leaving {
+  animation: panel-out 0.32s cubic-bezier(0.55, 0, 0.75, 0.2) both;
+  pointer-events: none;
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%) scale(0.94);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes panel-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -54%) scale(0.96);
+  }
+}
+
+.hud__over .mode-tab,
+.hud__over .btn {
+  transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, color 0.25s ease, transform 0.2s ease;
+}
+
+.hud__over .mode-tab:active,
+.hud__over .btn:active {
+  transform: scale(0.96);
 }
 
 .hud__over-title {
@@ -665,4 +766,8 @@ kbd {
   .btn {
     transition-duration: 0.01ms;
   }
+}
+/* El marcador se ve en las pantallas y LEDs del propio mueble (3D): sin panel HTML encima. */
+.hud__scores {
+  display: none;
 }

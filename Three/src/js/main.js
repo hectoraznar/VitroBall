@@ -24,10 +24,12 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 
 import { StateManager, GameState } from './stateManager.js';
 import { SceneManager, LEVEL_LAYOUTS, MACHINE_IDS } from './sceneManager.js';
 import { PhysicsWorld } from './physics.js';
+import { randomSpots } from './spawner.js';
 import { UIManager } from './uiManager.js';
 
 // ===========================================================================
@@ -39,7 +41,10 @@ const USE_BLOOM = new URLSearchParams(window.location.search).get('bloom') !== '
 
 const canvas = document.getElementById('webgl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !USE_BLOOM, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// Resolución: hasta 1,5x en pantallas de alta densidad (2x cuadruplica el coste del post-procesado
+// y apenas se nota). Si el equipo no llega a ~50 FPS en partida se baja sola (ver adaptQuality).
+const BASE_PIXEL_RATIO = Math.min(window.devicePixelRatio, 1.5);
+renderer.setPixelRatio(BASE_PIXEL_RATIO);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -48,16 +53,36 @@ const sceneManager = new SceneManager({ aspect: window.innerWidth / window.inner
 
 let composer = null;
 if (USE_BLOOM) {
-  // Con post-procesado se pierde el antialiasing del canvas, así que el
-  // render target del composer lleva MSAA (samples: 4).
-  const target = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
-    type: THREE.HalfFloatType,
-    samples: 4,
-  });
+  // Con post-procesado se pierde el antialiasing del canvas. Antes se usaba MSAA x4 en el render
+  // target HalfFloat: era la parte más cara de cada frame (≈17 ms en una GPU integrada a 1024×768,
+  // más que la escena y el bloom juntos). Ahora el suavizado lo hace FXAA al final (≈3 ms).
+  const target = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType });
   composer = new EffectComposer(renderer, target);
   composer.addPass(new RenderPass(sceneManager.scene, sceneManager.camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.55, 0.25));
+  // Bloom contenido (umbral más alto): brillan los neones, no las pantallas ni los textos.
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.6, 0.5, 0.4));
   composer.addPass(new OutputPass());
+  composer.addPass(new FXAAPass()); // después de OutputPass: trabaja sobre la imagen final (sRGB)
+}
+
+/**
+ * Calidad adaptativa: si en partida la media de frames pasa de ~21 ms (< 48 FPS) durante 2 s,
+ * se baja la resolución interna un 10 % (como mucho hasta el 75 %, para no perder nitidez).
+ * Nunca toca la física ni los efectos: solo cuántos píxeles se dibujan.
+ */
+const quality = { scale: 1, time: 0, frames: 0 };
+function adaptQuality(dt) {
+  if (dt >= 0.1) return; // pestaña en segundo plano o pausa: no cuenta
+  quality.time += dt;
+  quality.frames++;
+  if (quality.time < 2) return;
+  const average = quality.time / quality.frames;
+  quality.time = 0;
+  quality.frames = 0;
+  if (average <= 1 / 48 || quality.scale <= 0.75) return;
+  quality.scale = Math.max(0.75, quality.scale - 0.1);
+  renderer.setPixelRatio(BASE_PIXEL_RATIO * quality.scale);
+  composer?.setPixelRatio(BASE_PIXEL_RATIO * quality.scale);
 }
 
 // ===========================================================================
@@ -68,8 +93,49 @@ const RULES = Object.freeze({
   balls: 3, // bolas por jugador
   crossPoints: 50, // multijugador: pasar la bola a la mesa rival
   drainBonus: 500, // multijugador: el rival pierde una bola
-  corePoints: 300, // multijugador: meter la bola en El Núcleo
 });
+
+/**
+ * Multiplicadores de puntos (multiplier_x*.glb): aparece uno en cada mesa en un
+ * sitio al azar (spawner.js) y, si nadie lo recoge en 10 s, desaparece. Al pasar la
+ * bola por encima, los puntos de ese jugador se multiplican 10 s. Los hay buenos
+ * (x2, x4) y malos (x0.5, x0.25).
+ *
+ * Cola (FIFO): solo hay uno activo por jugador. Si recoge otro mientras tanto, espera
+ * en la cola y se activa (con sus 10 s completos) cuando termina el actual.
+ */
+const MULTIPLIERS = Object.freeze({
+  types: [
+    { type: 'x2', factor: 2, weight: 0.35 },
+    { type: 'x4', factor: 4, weight: 0.15 },
+    { type: 'x0.5', factor: 0.5, weight: 0.3 },
+    { type: 'x0.25', factor: 0.25, weight: 0.2 },
+  ],
+  duration: 10, // segundos que dura el efecto, contados desde que se ACTIVA
+  life: 10, // segundos que está en la mesa esperando a que lo recojan
+  respawn: 4, // segundos hasta que aparece otro
+  radius: 1.05, // distancia bola-centro para recogerlo (≈ radio del disco)
+});
+
+/**
+ * Pistas de impulso (por mesa y partida): sitio y dirección al azar. Solitario: exactamente 2;
+ * multijugador: 2-3 por jugador. La dirección se elige al crearlas y no cambia: las flechas del
+ * modelo apuntan a donde empujan (cualquier ángulo salvo los 90° que miran al desagüe).
+ */
+const BOOSTS = Object.freeze({ solo: [2, 2], versus: [2, 3], downCone: Math.PI / 4 });
+
+/** Dirección al azar [x, z] (z negativa = hacia arriba de la mesa), nunca hacia el desagüe. */
+function randomBoostDir() {
+  // Ángulo desde "arriba" en sentido horario: ±(180° - 45°) deja fuera solo el cono de abajo.
+  const angle = (Math.random() * 2 - 1) * (Math.PI - BOOSTS.downCone);
+  return [Math.sin(angle), -Math.cos(angle)];
+}
+
+/**
+ * Agujeros negros: aparece una pareja en dos sitios al azar de la máquina, dura 15 s
+ * y desaparecen los dos a la vez. La bola que entra en uno sale por el otro.
+ */
+const BLACK_HOLES = Object.freeze({ life: 15, firstDelay: 6, gap: 9 });
 
 /**
  * VITRO: habilidad única de cada estilo.
@@ -97,13 +163,30 @@ const session = {
   time: 0,
   ghost: 0, // segundos de bola invisible (Ninja) que quedan
   vitro: [], // por jugador: { cooldown, tilt, shakes: number[] }
+  mult: [], // por jugador: { factor, time, queue: number[] } activo + pendientes (FIFO)
+  pads: [], // por jugador: { type, factor, pos, timer, life } multiplicador sobre la mesa
+  boosts: [], // [{ player, pos }] pistas de impulso de esta partida
+  holes: { pos: null, timer: 0 }, // pareja de agujeros negros: posiciones (o null) y su temporizador
 };
 
 /** Mesa en juego: { machineId, meshes } (la rellena TRANSITION). */
 let currentLevel = null;
 
 function refreshHud() {
-  ui.updateScores(session.scores, session.ballSide, session.balls, RULES.balls);
+  ui.updateScores(session.scores, session.ballSide, session.balls, RULES.balls, session.mult);
+  refreshCabinet();
+}
+
+/** Marcador del propio mueble: pantallas (puntos, multiplicador, VITRO) y LEDs de vidas. */
+function refreshCabinet() {
+  sceneManager.updateCabinet({
+    scores: session.scores,
+    balls: session.balls,
+    mult: session.mult,
+    vitro: session.vitro,
+    active: session.ballSide,
+    versus: (LEVEL_LAYOUTS[currentLevel?.machineId]?.players ?? 1) > 1,
+  });
 }
 
 /** (Re)empieza la partida en la mesa actual. */
@@ -121,11 +204,27 @@ function startGame() {
   session.time = 0;
   session.ghost = 0;
   session.vitro = Array.from({ length: layout.players }, () => ({ cooldown: 0, tilt: 0, shakes: [] }));
+  session.mult = Array.from({ length: layout.players }, () => ({ factor: 1, time: 0, queue: [] }));
+  session.pads = Array.from({ length: layout.players }, () => ({ type: null, timer: 2, life: 0 }));
+  session.pads.forEach((_, player) => sceneManager.setMultiplierPad(player, null));
+  session.holes = { pos: null, timer: BLACK_HOLES.firstDelay };
 
   releaseAllFlippers();
   // En solitario no hay estilos ni habilidades: empieza el pinball directamente.
   // En multijugador se conserva el selector de estilos y su funcionamiento original.
   physics.buildLevel(layout, currentLevel.meshes, { server, serving: false });
+  // Pistas de impulso nuevas en cada partida: 2-3 por mesa, en sitios al azar de esa mesa.
+  session.boosts = [];
+  const [min, max] = BOOSTS[layout.mode];
+  for (const { player } of layout.halves) {
+    const count = min + Math.floor(Math.random() * (max - min + 1));
+    const taken = session.boosts.map((b) => b.pos);
+    for (const pos of randomSpots(layout, { player, count, minDist: 3.2, taken })) session.boosts.push({ player, pos, dir: randomBoostDir() });
+  }
+  physics.setBoosts(session.boosts);
+  sceneManager.setBoosts(session.boosts);
+  physics.setBlackHoles(null);
+  sceneManager.setBlackHoles(null);
   sceneManager.setBallTrail(false);
   ui.hideGameOver();
   if (layout.mode === 'solo') beginPlay();
@@ -186,6 +285,95 @@ function tickVitro(dt) {
   ui.updateVitro(session.vitro);
 }
 
+/** Sitios ocupados por boosts, multiplicadores y agujeros negros (para no superponerlos). */
+function takenSpots() {
+  return [...session.boosts.map((b) => b.pos), ...session.pads.filter((p) => p.type).map((p) => p.pos), ...(session.holes.pos ?? [])];
+}
+
+/**
+ * Recoge un multiplicador: si no hay ninguno activo se activa ya (10 s); si lo hay,
+ * espera en la cola y no toca al activo.
+ */
+function collectMultiplier(mult, factor) {
+  if (mult.time > 0) mult.queue.push(factor);
+  else Object.assign(mult, { factor, time: MULTIPLIERS.duration });
+}
+
+/** Avanza el multiplicador activo; al acabar entra el siguiente de la cola (o vuelve a x1). */
+function advanceMultiplier(mult, dt) {
+  if (mult.time <= 0) return false;
+  mult.time -= dt;
+  if (mult.time > 0) return false;
+  const next = mult.queue.shift();
+  Object.assign(mult, next === undefined ? { factor: 1, time: 0 } : { factor: next, time: MULTIPLIERS.duration });
+  return true;
+}
+
+/** Multiplicadores: aparición, caducidad, recogida por la bola y cola de efectos (cada frame). */
+function tickMultipliers(dt) {
+  if (!session.started || session.over || !physics.isActive) return;
+  const layout = LEVEL_LAYOUTS[currentLevel.machineId];
+  const ball = physics.ball?.position;
+  let changed = false;
+
+  session.pads.forEach((pad, player) => {
+    if (!pad.type) {
+      pad.timer -= dt;
+      if (pad.timer > 0) return;
+      // Tipo al azar según su peso y sitio al azar de esa mesa (lejos de lo que ya hay).
+      const [pos] = randomSpots(layout, { player, count: 1, minDist: 2.4, taken: takenSpots() });
+      if (!pos) {
+        pad.timer = 1; // sin sitio libre ahora: se reintenta en 1 s
+        return;
+      }
+      let roll = Math.random();
+      const pick = MULTIPLIERS.types.find((t) => (roll -= t.weight) <= 0) ?? MULTIPLIERS.types[0];
+      Object.assign(pad, { ...pick, pos, life: MULTIPLIERS.life });
+      sceneManager.setMultiplierPad(player, pad.type, pad.pos);
+      return;
+    }
+    if (ball && Math.hypot(ball.x - pad.pos[0], ball.z - pad.pos[1]) < MULTIPLIERS.radius) {
+      collectMultiplier(session.mult[player], pad.factor);
+      changed = true;
+    } else {
+      // Nadie lo ha recogido: caduca a los 10 s de aparecer.
+      pad.life -= dt;
+      sceneManager.setPadLife(player, pad.life / MULTIPLIERS.life);
+      if (pad.life > 0) return;
+    }
+    Object.assign(pad, { type: null, timer: MULTIPLIERS.respawn });
+    sceneManager.setMultiplierPad(player, null);
+  });
+
+  for (const mult of session.mult) changed = advanceMultiplier(mult, dt) || changed;
+  if (changed) refreshHud();
+  ui.updateMultipliers(session.mult);
+}
+
+/** Agujeros negros: aparece una pareja, dura 15 s, desaparecen los dos y al rato sale otra. */
+function tickBlackHoles(dt) {
+  if (!session.started || session.over || !physics.isActive) return;
+  const holes = session.holes;
+  holes.timer -= dt;
+  if (holes.timer > 0) return;
+  if (holes.pos) {
+    holes.pos = null;
+    holes.timer = BLACK_HOLES.gap;
+  } else {
+    // Dos sitios distintos y separados de toda la máquina (pueden caer en mesas distintas).
+    const layout = LEVEL_LAYOUTS[currentLevel.machineId];
+    const pos = randomSpots(layout, { count: 2, room: 1.3, minDist: 6, taken: takenSpots() });
+    if (pos.length < 2) {
+      holes.timer = 1;
+      return;
+    }
+    holes.pos = pos;
+    holes.timer = BLACK_HOLES.life;
+  }
+  physics.setBlackHoles(holes.pos);
+  sceneManager.setBlackHoles(holes.pos);
+}
+
 /** Guarda el mejor marcador local de cada modo. */
 function saveRecord(score) {
   const key = `vitroball-best-${session.mode}`;
@@ -226,20 +414,15 @@ const physics = new PhysicsWorld({
   onBumperHit: (id, points, player) => {
     sceneManager.flashBumper(id);
     if (session.over) return;
-    session.scores[player] += points;
+    session.scores[player] += Math.round(points * (session.mult[player]?.factor ?? 1));
     refreshHud();
   },
   onCross: (toPlayer, fromPlayer) => {
-    sceneManager.flashPortal();
     session.ballSide = toPlayer;
     if (!session.over) session.scores[fromPlayer] += RULES.crossPoints;
     refreshHud();
   },
-  onCore: (fromPlayer) => {
-    sceneManager.flashPortal();
-    if (!session.over) session.scores[fromPlayer] += RULES.corePoints;
-    refreshHud();
-  },
+  onTeleport: () => sceneManager.pulseBlackHoles(),
   onDrain: (player) => {
     if (session.over) return;
     session.balls[player] -= 1;
@@ -392,6 +575,7 @@ canvas.addEventListener('click', (event) => {
 const sameControl = (a, b) => a && b && a.player === b.player && a.part === b.part;
 
 function pressControl({ player, part }, pressed) {
+  if (part === 'left' || part === 'right') sceneManager.pressCabinetButton(player, part, pressed);
   // Mientras se eligen estilos, la tecla del muelle también empieza la partida.
   if (!session.started) {
     if (pressed && part === 'plunger') beginPlay();
@@ -532,6 +716,10 @@ function frame(timestamp) {
   if (fsm.is(GameState.GAMEPLAY)) {
     physics.update(dt);
     tickVitro(dt);
+    tickMultipliers(dt);
+    tickBlackHoles(dt);
+    refreshCabinet(); // una vez por frame (cuentas atrás); solo redibuja si cambia el texto
+    adaptQuality(dt);
   }
 
   // Las etiquetas HTML siguen a los placeholders mientras el menú está activo.

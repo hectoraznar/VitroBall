@@ -56,13 +56,13 @@ const PAGES = {
       </section>
 
       <section class="mode-panel" data-mode-panel="versus" role="tabpanel" aria-label="Multijugador" hidden>
-        <p>Dos mesas lado a lado que comparten la zona de arriba. En el centro está <strong>El Núcleo</strong>, un anillo de luz: si la bola entra, sale disparada hacia la mesa de tu rival. Defiende tu mitad y cuélasela al otro.</p>
+        <p>Dos mesas lado a lado que comparten la zona de arriba. Si la bola pasa por arriba al otro lado, cae en la mesa de tu rival. Defiende tu mitad y cuélasela al otro.</p>
         <ul class="rules">
           <li>El <strong class="p1">Jugador 1</strong> juega en la mesa de la izquierda (azul) y el <strong class="p2">Jugador 2</strong> en la de la derecha (roja). Se juega a la vez, en el mismo teclado.</li>
           <li>Cada uno lanza sus bolas con el muelle de su carril exterior: mantén para tensar, suelta para lanzar.</li>
           <li>Cada jugador tiene <strong>3 bolas</strong>.</li>
           <li>Regla de oro: los puntos de una mitad son de quien juega en ella. Las piezas del centro puntúan para quien golpeó la bola por última vez.</li>
-          <li>Meter la bola en El Núcleo: <strong>+300</strong>. Pasarla a la mesa rival: <strong>+50</strong>.</li>
+          <li>Pasar la bola a la mesa rival: <strong>+50</strong>.</li>
           <li>Si la bola cae por tu desagüe, pierdes una bola y tu rival gana <strong>+500</strong>. La siguiente bola sale de tu muelle.</li>
           <li>Si te quedas sin bolas y tu rival aún tiene alguna, <strong>gana él al instante</strong>.</li>
         </ul>
@@ -301,17 +301,20 @@ export class UIManager {
     scores.innerHTML = Array.from(
       { length: players },
       (_, i) => `<div class="score" data-player="${i}">
-        <span class="score__label">Jugador ${i + 1}</span>
-        <span class="score__value">0</span>
-        <span class="score__balls" aria-label="Bolas restantes"></span>
-        <span class="score__vitro"></span>
+        <div class="score__screen">
+          <span class="score__label">Jugador ${i + 1}</span>
+          <span class="score__value">0</span>
+          <span class="score__mult" hidden></span>
+          <span class="score__vitro"></span>
+        </div>
+        <span class="score__balls" role="img" aria-label="Vidas restantes"></span>
       </div>`
     ).join('');
     this.hudLayer.querySelectorAll('.score__vitro').forEach((el) => { el.hidden = mode === 'solo'; });
     this.hudLayer.querySelector('.hud__hint').innerHTML =
       mode === 'versus'
-        ? '<span class="p1">J1</span> <kbd>A</kbd> <kbd>D</kbd> · <kbd>W</kbd> muelle · <kbd>S</kbd> VITRO &nbsp;|&nbsp; <span class="p2">J2</span> <kbd>←</kbd> <kbd>→</kbd> · <kbd>↑</kbd> muelle · <kbd>↓</kbd> VITRO'
-        : '<kbd>←</kbd> / <kbd>A</kbd> izquierdo · <kbd>→</kbd> / <kbd>D</kbd> derecho · <kbd>Espacio</kbd> / <kbd>W</kbd> / <kbd>↑</kbd> muelle';
+        ? '<span class="p1">J1</span> <kbd>A</kbd> <kbd>D</kbd> · <kbd>W</kbd> lanzar · <kbd>S</kbd> VITRO &nbsp;|&nbsp; <span class="p2">J2</span> <kbd>←</kbd> <kbd>→</kbd> · <kbd>↑</kbd> lanzar · <kbd>↓</kbd> VITRO'
+        : '<kbd>←</kbd> / <kbd>A</kbd> izquierdo · <kbd>→</kbd> / <kbd>D</kbd> derecho · <kbd>Espacio</kbd> / <kbd>W</kbd> / <kbd>↑</kbd> lanzar';
     this.hudLayer.classList.toggle('layer--versus', mode === 'versus');
     this.hideGameOver();
     return this.#show(this.hudLayer);
@@ -322,14 +325,18 @@ export class UIManager {
    * @param {number} activePlayer  Jugador resaltado (en multijugador, el que tiene la bola en su mesa).
    * @param {number[]} balls  Bolas que le quedan a cada jugador.
    * @param {number} maxBalls
+   * @param {{ factor: number }[]} [mult]  Multiplicador de puntos activo de cada jugador.
    */
-  updateScores(scores, activePlayer, balls, maxBalls) {
+  updateScores(scores, activePlayer, balls, maxBalls, mult = []) {
     this.hudLayer.querySelectorAll('.score').forEach((el, i) => {
       el.classList.toggle('is-active', i === activePlayer);
       el.querySelector('.score__value').textContent = scores[i].toLocaleString('es-ES');
       const ballsEl = el.querySelector('.score__balls');
-      ballsEl.textContent = '●'.repeat(balls[i]) + '○'.repeat(maxBalls - balls[i]);
-      ballsEl.setAttribute('aria-label', `${balls[i]} bolas restantes`);
+      // LEDs rojos como los del marcador del mueble: encendido = vida que queda.
+      ballsEl.innerHTML = Array.from({ length: maxBalls }, (_, b) => `<i class="led${b < balls[i] ? ' is-on' : ''}"></i>`).join('');
+      ballsEl.setAttribute('aria-label', `${balls[i]} vidas restantes`);
+      el.classList.toggle('is-boosted', (mult[i]?.factor ?? 1) > 1);
+      el.classList.toggle('is-nerfed', (mult[i]?.factor ?? 1) < 1);
     });
   }
 
@@ -349,6 +356,39 @@ export class UIManager {
     });
   }
 
+  /**
+   * Multiplicador de puntos activo de cada jugador (se llama cada frame: solo toca el DOM si cambia).
+   * @param {{ factor: number, time: number }[]} states
+   */
+  updateMultipliers(states) {
+    this.hudLayer.querySelectorAll('.score__mult').forEach((el, i) => {
+      const { factor = 1, time = 0 } = states[i] ?? {};
+      const text = factor !== 1 ? `x${factor} · ${Math.ceil(time)}s` : '';
+      if (el.textContent === text) return;
+      el.textContent = text;
+      el.hidden = !text;
+      el.closest('.score').classList.toggle('is-boosted', factor > 1);
+      el.closest('.score').classList.toggle('is-nerfed', factor < 1);
+    });
+  }
+
+  /** Muestra un panel flotante con animación de entrada. */
+  #openPanel(panel) {
+    clearTimeout(panel._closeTimer);
+    panel.classList.remove('is-leaving');
+    panel.hidden = false;
+  }
+
+  /** Oculta un panel flotante con animación de salida. */
+  #closePanel(panel) {
+    if (panel.hidden || panel.classList.contains('is-leaving')) return;
+    panel.classList.add('is-leaving');
+    panel._closeTimer = setTimeout(() => {
+      panel.hidden = true;
+      panel.classList.remove('is-leaving');
+    }, 320);
+  }
+
   /** Selector de estilo antes de empezar. @param {string[]} styles  Estilo actual de cada jugador. */
   showStylePicker(styles) {
     const panel = this.hudLayer.querySelector('.hud__styles');
@@ -362,12 +402,12 @@ export class UIManager {
       )
       .join('');
     styles.forEach((style, i) => this.#markStyle(i, style));
-    panel.hidden = false;
+    this.#openPanel(panel);
     panel.querySelector('[data-action="start"]').focus({ preventScroll: true });
   }
 
   hideStylePicker() {
-    this.hudLayer.querySelector('.hud__styles').hidden = true;
+    this.#closePanel(this.hudLayer.querySelector('.hud__styles'));
   }
 
   #markStyle(player, style) {
@@ -383,12 +423,12 @@ export class UIManager {
     const panel = this.hudLayer.querySelector('.hud__over');
     panel.querySelector('.hud__over-title').textContent = title;
     panel.querySelector('.hud__over-text').textContent = text;
-    panel.hidden = false;
+    this.#openPanel(panel);
     panel.querySelector('[data-action="restart"]').focus({ preventScroll: true });
   }
 
   hideGameOver() {
-    this.hudLayer.querySelector('.hud__over').hidden = true;
+    this.#closePanel(this.hudLayer.querySelector('.hud__over'));
   }
 
   hideHud() {
