@@ -44,19 +44,53 @@ const WALL_THICKNESS = 0.5;
  */
 const MENU_MACHINES = Object.freeze({
   machine1: {
-    x: -8, y: 0, z: 0, rotationY: Math.PI / 2 + 0.4, roll: 0, height: 10,
+    // z > 0 acerca la máquina a la cámara del menú.
+    x: -8, y: 0, z: 30, rotationY: Math.PI / 2 + 0.4, roll: 0, height: 10,
     color: PALETTE.cyan,
     hoverColor: PALETTE.lightGreen,
-    brightness: 0.2,  // atenúa el emisivo del GLB (neón propio del modelo)
-    glowIntensity: 30, // luz de neón más suave
+    brightness: 0.08, // atenúa el emisivo del GLB (neón propio del modelo)
+    glowIntensity: 10, // luz de neón más suave
   },
   machine2: {
-    x: 8, y: 0, z: 0, rotationY: Math.PI / 2 - 0.2, roll: 0, height: 10,
+    x: 8, y: 0, z: 30, rotationY: Math.PI / 2 - 0.2, roll: 0, height: 10,
     color: PALETTE.magenta,
     hoverColor: PALETTE.magenta,
-    brightness: 0.25,
-    glowIntensity: 35,
+    brightness: 0.1,
+    glowIntensity: 12,
   },
+});
+
+/**
+ * Sala del menú (menu.glb): el decorado que sustituye al fondo espacial.
+ * El modelo es un pasillo con las máquinas a los lados; se gira 90° para que
+ * ese pasillo vaya en profundidad (-Z). Como la cámara del menú se aleja en
+ * pantallas estrechas (móvil), la sala se escala y desplaza para que la
+ * cámara siempre quede dentro de ella. Las máquinas interactivas
+ * (MENU_MACHINES) no se tocan: la sala es solo decorado.
+ */
+const MENU_ROOM = Object.freeze({
+  // Se gira en sentido contrario para que la ventana/impresoras queden al
+  // fondo y el extremo abierto quede detrás de la cámara.
+  rotationY: -Math.PI / 2,
+  backGap: 15, // sala por detrás de la cámara
+  frontPadding: 20, // distancia entre las máquinas y la ventana/impresoras
+  depth: 85.9, // longitud del pasillo en el GLB (eje X original)
+  floorTop: -0.7, // altura del suelo del GLB (para apoyarlo a y = 0)
+});
+
+/** Distancia mínima de la cámara del menú en escritorio (más atrás = plano más abierto). */
+const MENU_CAMERA_DISTANCE = 70;
+
+/** Altura fija de la cámara del menú: no debe crecer con la distancia o acaba en el techo. */
+const MENU_CAMERA_HEIGHT = 15;
+
+/** Escala del emisivo de la sala: el GLB trae luces y pantallas muy fuertes. */
+const MENU_ROOM_EMISSIVE = 0.1;
+
+/** Carteles del GLB que abren cada página del menú. */
+const MENU_SCREEN_PAGES = Object.freeze({
+  Cartel_comojugar: 'HOW_TO_PLAY',
+  Cartel_historia: 'HISTORY',
 });
 
 // ===========================================================================
@@ -241,8 +275,9 @@ export class SceneManager {
   #raycaster = new THREE.Raycaster();
   #tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   #tmpVec = new THREE.Vector3();
-  #stars = null;
-  #planet = null;
+  #menuRoom = null;
+  #menuAsteroids = [];
+  #menuScreens = new Map(); // pageId -> { material, baseIntensity, glowBoost, hover, hoverTarget }
   #built = false;
 
   /** @param {{ aspect: number }} options */
@@ -270,11 +305,13 @@ export class SceneManager {
 
     // Con Vite, los archivos de src/assets se referencian así:
     const url = (name) => new URL(`../assets/models/${name}`, import.meta.url).href;
-    const [machine1, machine2] = await Promise.all([
+    const [machine1, machine2, room] = await Promise.all([
       loader.loadAsync(url('Arcade1Player.glb')),
       loader.loadAsync(url('Arcade2Players.glb')),
+      loader.loadAsync(url('menu.glb')),
     ]);
     this.models = { machine1: machine1.scene, machine2: machine2.scene };
+    this.roomModel = room.scene;
 
     this.#buildMenuScene();
     onProgress(1);
@@ -294,75 +331,135 @@ export class SceneManager {
     const rim = new THREE.DirectionalLight(PALETTE.magenta, 1.2);
     rim.position.set(-12, 8, -10);
     this.scene.add(rim);
+
+    // Relleno del pasillo de menu.glb: el modelo solo trae materiales
+    // emisivos, así que estas luces dan volumen al suelo, paredes y máquinas.
+    for (const z of [14, -6]) {
+      const fill = new THREE.PointLight(0x9fb8ff, 80, 55, 2);
+      fill.position.set(0, 11, z);
+      this.scene.add(fill);
+    }
   }
 
   #buildMenuScene() {
     if (this.#built) return;
     this.#built = true;
 
-    // Rejilla neón que da sensación de plataforma espacial.
-    const grid = new THREE.GridHelper(180, 90, PALETTE.magenta, 0x2a1f6b);
-    grid.position.y = -2.4;
-    grid.material.transparent = true;
-    grid.material.opacity = 0.4;
-    this.scene.add(grid);
-
-    this.#createStarfield();
-    this.#createPlanet();
+    this.#buildMenuRoom();
 
     for (const id of MACHINE_IDS) this.#createMachine(id, MENU_MACHINES[id]);
 
-    this.#snapCamera(this.#getMenuPose());
+    const pose = this.#getMenuPose();
+    this.#placeMenuRoom(pose);
+    this.#snapCamera(pose);
   }
 
-  #createStarfield() {
-    const count = 1600;
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    const tint = [new THREE.Color(0xffffff), new THREE.Color(0xbfe9ff), new THREE.Color(0xffd0fb)];
+  /**
+   * Añade la sala de menu.glb como decorado del menú. Solo se transforma el
+   * grupo contenedor: las máquinas y el resto del modelo quedan donde están.
+   */
+  #buildMenuRoom() {
+    if (!this.roomModel) return;
 
-    for (let i = 0; i < count; i++) {
-      // Punto aleatorio sobre una cáscara esférica, lejos de la cámara.
-      const radius = 140 + Math.random() * 180;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = radius * Math.cos(phi);
-      positions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
-      tint[i % 3].toArray(colors, i * 3);
-    }
+    // Las luces y pantallas del GLB vienen con emisivos muy altos (5-6x).
+    // Se atenúan una sola vez por material para no saturar la escena.
+    const seenMaterials = new Set();
+    this.roomModel.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const materials = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+      for (const material of materials) {
+        if (material.emissiveIntensity === undefined || seenMaterials.has(material)) continue;
+        seenMaterials.add(material);
+        material.emissiveIntensity *= MENU_ROOM_EMISSIVE;
+      }
+    });
 
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // Carteles interactivos: el cartel de "Cómo jugar" abre su página y el de
+    // "Historia" la suya. Se clona el material del cartel para poder subir su
+    // emisivo solo mientras el cursor está encima.
+    this.#menuScreens.clear();
+    this.roomModel.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const materials = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+      const cartel = materials.find((material) => MENU_SCREEN_PAGES[material.name]);
+      if (!cartel) return;
 
-    this.#stars = new THREE.Points(
-      geometry,
-      new THREE.PointsMaterial({ size: 1.6, vertexColors: true, sizeAttenuation: true, fog: false, transparent: true, opacity: 0.9, depthWrite: false })
-    );
-    this.scene.add(this.#stars);
-  }
+      const pageId = MENU_SCREEN_PAGES[cartel.name];
+      const glowMaterial = cartel.clone();
+      const baseIntensity = glowMaterial.emissiveIntensity ?? 0.2;
+      glowMaterial.emissiveIntensity = baseIntensity;
 
-  #createPlanet() {
+      obj.material = Array.isArray(obj.material)
+        ? obj.material.map((material) => (material === cartel ? glowMaterial : material))
+        : glowMaterial;
+      obj.userData.menuPage = pageId;
+      this.#pickables.push(obj);
+      this.#menuScreens.set(pageId, {
+        material: glowMaterial,
+        baseIntensity,
+        glowBoost: Math.max(0.3, baseIntensity * 2),
+        hover: 0,
+        hoverTarget: 0,
+      });
+    });
+
+    // Los asteroides quedan muy lejos y la niebla de la escena los borraba.
+    // Se desactiva la niebla solo en sus materiales y se guardan sus datos
+    // para animarlos con una deriva suave, sin tocar las ventanas.
+    this.#menuAsteroids = [];
+    this.roomModel.traverse((obj) => {
+      if (!obj.isMesh || !/^Asteroide/.test(obj.name)) return;
+      const materials = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+      for (const material of materials) {
+        if (material.fog === false) continue;
+        material.fog = false;
+        material.needsUpdate = true;
+      }
+      this.#menuAsteroids.push({
+        mesh: obj,
+        basePosition: obj.position.clone(),
+        baseRotation: obj.rotation.clone(),
+        phase: Math.random() * Math.PI * 2,
+        speed: THREE.MathUtils.randFloat(0.28, 0.55),
+        amplitude: THREE.MathUtils.randFloat(1.0, 2.1),
+        depth: THREE.MathUtils.randFloat(0.08, 0.18),
+        spin: new THREE.Vector3(
+          THREE.MathUtils.randFloat(-0.07, 0.07),
+          THREE.MathUtils.randFloat(-0.09, 0.09),
+          THREE.MathUtils.randFloat(-0.06, 0.06)
+        ),
+      });
+    });
+
     const group = new THREE.Group();
-    group.position.set(-70, 30, -150);
+    group.name = 'menu-room';
+    group.rotation.y = MENU_ROOM.rotationY;
+    group.add(this.roomModel);
 
-    group.add(
-      new THREE.Mesh(
-        new THREE.SphereGeometry(16, 40, 40),
-        new THREE.MeshStandardMaterial({ color: 0x2b1a78, emissive: PALETTE.violet, emissiveIntensity: 0.35, roughness: 0.8, fog: false })
-      )
-    );
+    // Luz fría situada fuera de la ventana, apuntando hacia el espacio. Al
+    // estar delante de los asteroides, ilumina la cara que mira al menú.
+    const exterior = new THREE.SpotLight(0xa8c8ff, 900, 500, 1.15, 1, 1.6);
+    exterior.position.set(-10, 18, 0);
+    exterior.target.position.set(-115, 14, 0);
+    group.add(exterior, exterior.target);
 
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(21, 30, 80),
-      new THREE.MeshBasicMaterial({ color: PALETTE.magenta, side: THREE.DoubleSide, transparent: true, opacity: 0.45, fog: false })
-    );
-    ring.rotation.x = Math.PI / 2.4;
-    group.add(ring);
-
-    this.#planet = group;
     this.scene.add(group);
+    this.#menuRoom = group;
+  }
+
+  /**
+   * Coloca la sala según el encuadre del menú: la entrada queda detrás de la
+   * cámara y el fondo se extiende por detrás de las máquinas. En móvil la
+   * cámara se aleja mucho, así que la sala se escala para no quedarse fuera.
+   */
+  #placeMenuRoom(pose) {
+    if (!this.#menuRoom) return;
+    const distance = pose.position.z;
+    const scale = (distance + MENU_ROOM.backGap + MENU_ROOM.frontPadding) / MENU_ROOM.depth;
+    this.#menuRoom.scale.setScalar(scale);
+    // El origen del GLB está en el extremo de la ventana/impresoras. Se ancla
+    // delante de las máquinas y la sala se extiende hasta detrás de la cámara.
+    this.#menuRoom.position.set(0, -MENU_ROOM.floorTop * scale, -MENU_ROOM.frontPadding);
   }
 
   /**
@@ -428,15 +525,29 @@ export class SceneManager {
   // ------------------------------------------------------------------------
 
   /**
+   * ¿Qué elemento interactivo hay bajo el cursor?
+   * @param {number} ndcX  -1..1
+   * @param {number} ndcY  -1..1
+   * @returns {{ type: 'machine'|'page', id: string } | null}
+   */
+  pickMenuTarget(ndcX, ndcY) {
+    this.#raycaster.setFromCamera({ x: ndcX, y: ndcY }, this.camera);
+    const hit = this.#raycaster.intersectObjects(this.#pickables, false)[0]?.object;
+    if (!hit) return null;
+    if (hit.userData.menuPage) return { type: 'page', id: hit.userData.menuPage };
+    if (hit.userData.machineId) return { type: 'machine', id: hit.userData.machineId };
+    return null;
+  }
+
+  /**
    * ¿Qué máquina hay bajo el cursor?
    * @param {number} ndcX  -1..1
    * @param {number} ndcY  -1..1
    * @returns {string|null}
    */
   pick(ndcX, ndcY) {
-    this.#raycaster.setFromCamera({ x: ndcX, y: ndcY }, this.camera);
-    const hits = this.#raycaster.intersectObjects(this.#pickables, false);
-    return hits[0]?.object.userData.machineId ?? null;
+    const target = this.pickMenuTarget(ndcX, ndcY);
+    return target?.type === 'machine' ? target.id : null;
   }
 
   /**
@@ -454,11 +565,21 @@ export class SceneManager {
     return { x: hit.x - origin.x, z: hit.z - origin.z };
   }
 
+  /** Resalta la máquina o página indicada (null = ninguna). */
+  setHoveredTarget(target) {
+    const machineId = target?.type === 'machine' ? target.id : null;
+    const pageId = target?.type === 'page' ? target.id : null;
+    for (const machine of this.#machines.values()) {
+      machine.hoverTarget = machine.id === machineId ? 1 : 0;
+    }
+    for (const [page, screen] of this.#menuScreens) {
+      screen.hoverTarget = page === pageId ? 1 : 0;
+    }
+  }
+
   /** Resalta una máquina (null = ninguna). */
   setHovered(id) {
-    for (const machine of this.#machines.values()) {
-      machine.hoverTarget = machine.id === id ? 1 : 0;
-    }
+    this.setHoveredTarget(id ? { type: 'machine', id } : null);
   }
 
   /**
@@ -486,9 +607,11 @@ export class SceneManager {
   #getMenuPose() {
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const distForWidth = 13.5 / (tanHalf * this.camera.aspect);
-    const distance = Math.max(20, distForWidth);
+    const distance = Math.max(MENU_CAMERA_DISTANCE, distForWidth);
     return {
-      position: new THREE.Vector3(0, distance * 0.35, distance),
+      // La altura se mantiene fija: si se multiplica por la distancia, al
+      // alejar la cámara sube hasta el techo de la sala.
+      position: new THREE.Vector3(0, MENU_CAMERA_HEIGHT, distance),
       target: new THREE.Vector3(0, 4.5, 0),
       up: new THREE.Vector3(0, 1, 0),
     };
@@ -506,8 +629,10 @@ export class SceneManager {
     const heightForLength = (table.length / 2 + 3) / tanHalf;
     const heightForWidth = (table.width / 2 + 1.5) / (tanHalf * this.camera.aspect);
     return {
-      position: new THREE.Vector3(base.x, Math.max(heightForLength, heightForWidth), 0),
-      target: new THREE.Vector3(base.x, 0, 0),
+      // La mesa se coloca en basePosition (incluida su z de menú), así que la
+      // vista cenital debe centrarse en esa misma z.
+      position: new THREE.Vector3(base.x, Math.max(heightForLength, heightForWidth), base.z),
+      target: new THREE.Vector3(base.x, 0, base.z),
       up: new THREE.Vector3(0, 0, -1), // -Z queda arriba en pantalla
     };
   }
@@ -568,7 +693,14 @@ export class SceneManager {
   /** Entrada desde la pantalla de carga: la cámara se acerca a las máquinas. */
   async playIntro() {
     const pose = this.#getMenuPose();
-    this.#snapCamera({ ...pose, position: pose.position.clone().multiplyScalar(2.1).setY(pose.position.y * 2.8) });
+    // Arranca dentro del pasillo, junto a la entrada, y se desliza hasta el
+    // encuadre del menú. Así no atraviesa las paredes ni el techo de la sala.
+    const start = {
+      position: new THREE.Vector3(pose.position.x + 7, pose.position.y + 3, pose.position.z + 13),
+      target: pose.target.clone(),
+      up: pose.up.clone(),
+    };
+    this.#snapCamera(start);
     const arrived = await this.#flyCamera(pose, 2.6, 'power2.out');
     if (arrived) this.#mode = 'menu';
   }
@@ -591,7 +723,13 @@ export class SceneManager {
   onResize(aspect) {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
-    if (this.#mode === 'menu') this.#snapCamera(this.#getMenuPose());
+
+    // La sala se reajusta siempre: en partida queda oculta, pero así ya está
+    // lista al volver al menú.
+    const menuPose = this.#getMenuPose();
+    this.#placeMenuRoom(menuPose);
+
+    if (this.#mode === 'menu') this.#snapCamera(menuPose);
     else if (this.#mode === 'game' && this.#activeMachineId) this.#snapCamera(this.#getTopDownPose(this.#activeMachineId));
   }
 
@@ -615,7 +753,9 @@ export class SceneManager {
     group.position.copy(machine.basePosition);
     group.scale.setScalar(0.55);
     this.scene.add(group);
-    // Se ocultan los modelos del menú: la mesa doble es larga y podría taparse con la otra máquina.
+    // Se ocultan la sala y los modelos del menú: la mesa es larga y podría
+    // taparse con el decorado o con la otra máquina.
+    if (this.#menuRoom) this.#menuRoom.visible = false;
     for (const { group: machineGroup } of this.#machines.values()) machineGroup.visible = false;
     this.#level = { machineId, group, bumpers, portal, ball, trail };
 
@@ -641,6 +781,7 @@ export class SceneManager {
     gsap.killTweensOf(group.scale);
     this.scene.remove(group);
     disposeObject(group);
+    if (this.#menuRoom) this.#menuRoom.visible = true;
     for (const { group: machineGroup } of this.#machines.values()) machineGroup.visible = true;
     this.#level = null;
     this.#activeMachineId = null;
@@ -908,9 +1049,6 @@ export class SceneManager {
 
   /** Animaciones ambientales y efectos. No toca la física. */
   update(dt, elapsed) {
-    if (this.#stars) this.#stars.rotation.y += dt * 0.004;
-    if (this.#planet) this.#planet.rotation.y += dt * 0.02;
-
     let index = 0;
     for (const machine of this.#machines.values()) {
       machine.hover += (machine.hoverTarget - machine.hover) * Math.min(1, dt * 8);
@@ -919,6 +1057,28 @@ export class SceneManager {
       machine.glow.intensity = machine.glowIntensity + machine.hover * 260;
       machine.glow.color.copy(machine.baseColor).lerp(machine.hoverColor, machine.hover);
       index++;
+    }
+
+    for (const screen of this.#menuScreens.values()) {
+      screen.hover += (screen.hoverTarget - screen.hover) * Math.min(1, dt * 10);
+      screen.material.emissiveIntensity = screen.baseIntensity + screen.hover * screen.glowBoost;
+    }
+
+    if (this.#menuRoom?.visible && this.#menuAsteroids.length) {
+      for (const asteroid of this.#menuAsteroids) {
+        const t = elapsed * asteroid.speed + asteroid.phase;
+        const amplitude = asteroid.amplitude;
+        asteroid.mesh.position.set(
+          asteroid.basePosition.x + Math.sin(t * 0.63 + 1.7) * amplitude * asteroid.depth,
+          asteroid.basePosition.y + Math.sin(t) * amplitude * 0.55,
+          asteroid.basePosition.z + Math.cos(t * 0.81) * amplitude
+        );
+        asteroid.mesh.rotation.set(
+          asteroid.baseRotation.x + elapsed * asteroid.spin.x,
+          asteroid.baseRotation.y + elapsed * asteroid.spin.y,
+          asteroid.baseRotation.z + elapsed * asteroid.spin.z
+        );
+      }
     }
 
     if (this.#level) {

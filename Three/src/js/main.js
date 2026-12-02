@@ -252,7 +252,6 @@ const fsm = new StateManager();
 const ui = new UIManager(document.getElementById('ui-root'), {
   onSelectMachine: (id) => selectMachine(id),
   onHoverMachine: (id) => sceneManager.setHovered(id),
-  onOpenPage: (page) => fsm.transitionTo(page === 'HISTORY' ? GameState.HISTORY : GameState.HOW_TO_PLAY),
   onPlayMachine: (id) => fsm.transitionTo(GameState.TRANSITION, { machineId: id }),
   onBackToMenu: () => fsm.transitionTo(GameState.MENU),
   onExitGame: () => fsm.transitionTo(GameState.MENU),
@@ -274,6 +273,12 @@ let menuReady = false;
 /** Inicia la transición hacia una máquina (solo desde el menú). */
 function selectMachine(machineId) {
   if (menuReady && fsm.is(GameState.MENU)) fsm.transitionTo(GameState.TRANSITION, { machineId });
+}
+
+/** Abre una página desde su cartel 3D (solo desde el menú). */
+function openMenuPage(pageId) {
+  if (!menuReady || !fsm.is(GameState.MENU)) return;
+  fsm.transitionTo(pageId === 'HISTORY' ? GameState.HISTORY : GameState.HOW_TO_PLAY);
 }
 
 // ===========================================================================
@@ -374,15 +379,17 @@ const activeTouches = new Map(); // pointerId -> { player, side }
 
 canvas.addEventListener('pointermove', (event) => {
   if (!menuReady || !fsm.is(GameState.MENU)) return;
-  const id = sceneManager.pick(...toNdc(event).toArray());
-  sceneManager.setHovered(id);
-  ui.setCursor(id ? 'pointer' : 'default');
+  const target = sceneManager.pickMenuTarget(...toNdc(event).toArray());
+  sceneManager.setHoveredTarget(target);
+  ui.setCursor(target ? 'pointer' : 'default');
 });
 
 canvas.addEventListener('click', (event) => {
   if (!menuReady || !fsm.is(GameState.MENU)) return;
-  const id = sceneManager.pick(...toNdc(event).toArray());
-  if (id) selectMachine(id);
+  const target = sceneManager.pickMenuTarget(...toNdc(event).toArray());
+  if (!target) return;
+  if (target.type === 'page') openMenuPage(target.id);
+  else selectMachine(target.id);
 });
 
 // Un "control" es { player, part } con part = 'left' | 'right' (flippers), 'plunger' (muelle) o 'vitro' (habilidad).
@@ -535,10 +542,11 @@ function frame(timestamp) {
 
   // Las etiquetas HTML siguen a los modelos mientras el menú está activo.
   if (fsm.is(GameState.MENU)) {
-    for (const id of MACHINE_IDS) {
+    const labels = MACHINE_IDS.map((id) => {
       const { x, y, visible } = sceneManager.projectToScreen(id, window.innerWidth, window.innerHeight);
-      ui.setMachineLabelPosition(id, x, y, visible);
-    }
+      return { id, x, y, visible };
+    });
+    ui.setMachineLabelPositions(labels);
   }
 
   if (composer) composer.render();

@@ -257,11 +257,12 @@ kbd {
   background: rgba(8, 5, 32, 0.74);
   backdrop-filter: blur(6px);
   font-family: var(--font-display);
-  font-size: clamp(1rem, 2.4vw, 1.7rem);
+  font-size: clamp(0.75rem, 1.75vw, 1.25rem);
   white-space: nowrap;
   color: var(--ink);
   box-shadow: 0 0 18px color-mix(in srgb, var(--c) 55%, transparent);
   will-change: transform;
+  transform-origin: 50% 100%;
   transition: box-shadow 0.2s, background 0.2s;
 }
 
@@ -273,19 +274,6 @@ kbd {
 .machine-label:focus-visible {
   background: color-mix(in srgb, var(--c) 28%, rgba(8, 5, 32, 0.85));
   box-shadow: 0 0 30px color-mix(in srgb, var(--c) 80%, transparent);
-}
-
-.menu-nav {
-  position: absolute;
-  left: 50%;
-  bottom: max(2rem, env(safe-area-inset-bottom));
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 1rem;
-  width: max-content;
-  max-width: calc(100% - 2rem);
-  transform: translateX(-50%);
 }
 
 /* --------------------------------------------------------------------------
