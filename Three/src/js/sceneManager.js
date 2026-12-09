@@ -406,8 +406,9 @@ export class SceneManager {
   #machines = new Map(); // id -> { id, group, mesh, material, glow, basePosition, labelY, hover, hoverTarget }
   #pickables = [];
   #level = null; // { machineId, group, bumpers: Map<id, { material, ring, flash }> }
-  #mode = 'menu'; // 'menu' | 'flying' | 'game'  (decide cómo reaccionar al resize)
+  #mode = 'menu'; // 'menu' | 'flying' | 'game' | 'screen'  (decide cómo reaccionar al resize)
   #activeMachineId = null;
+  #activeScreenId = null;
   #cameraFlight = null; // { tween, resolve }
   #helperCamera = new THREE.PerspectiveCamera();
   #raycaster = new THREE.Raycaster();
@@ -622,6 +623,7 @@ export class SceneManager {
       obj.userData.menuPage = pageId;
       this.#pickables.push(obj);
       this.#menuScreens.set(pageId, {
+        object: obj,
         material: glowMaterial,
         baseIntensity,
         glowBoost: Math.max(0.3, baseIntensity * 2),
@@ -1056,15 +1058,95 @@ export class SceneManager {
   /** Vuelve a la vista del menú. */
   async flyToMenu() {
     const arrived = await this.#flyCamera(this.#getMenuPose(), 1.8);
-    if (arrived) this.#mode = 'menu';
+    if (arrived) {
+      this.#mode = 'menu';
+      this.#activeScreenId = null;
+    }
   }
 
   /** Vista de pájaro sobre la máquina elegida. */
   async flyToMachine(machineId) {
     this.#activeMachineId = machineId;
+    this.#activeScreenId = null;
     const arrived = await this.#flyCamera(this.#getTopDownPose(machineId), 2.2);
     if (arrived) this.#mode = 'game';
     return arrived;
+  }
+
+  /** Punto intermedio: avanzar recto hacia las máquinas (tramo 1 de la "L"). */
+  #getMachinesWaypointPose() {
+    return {
+      position: new THREE.Vector3(0, 11, 42),
+      target: new THREE.Vector3(0, 6, 20),
+      up: new THREE.Vector3(0, 1, 0),
+    };
+  }
+
+  /** Pose frente a un cartel del menú, calculada desde su malla en el mundo. */
+  #getScreenPose(pageId) {
+    const screen = this.#menuScreens.get(pageId);
+    if (!screen?.object) return null;
+    screen.object.updateWorldMatrix(true, false);
+    const center = new THREE.Box3().setFromObject(screen.object).getCenter(new THREE.Vector3());
+
+    // Coloca la cámara en el lado del pasillo mirando al cartel: hacia el centro (x=0)
+    // y ligeramente hacia la entrada (+z), para quedar enfrente sea cual sea su pared.
+    const towardHall = new THREE.Vector3(-center.x, 0, 24 - center.z);
+    if (towardHall.lengthSq() < 1e-4) towardHall.set(0, 0, 1);
+    towardHall.normalize();
+
+    const distance = 12;
+    const position = center.clone().addScaledVector(towardHall, distance);
+    position.y = Math.max(center.y + 0.5, 9);
+    const target = center.clone();
+    target.y = Math.max(target.y - 0.2, 6);
+    return { position, target, up: new THREE.Vector3(0, 1, 0) };
+  }
+
+  /**
+   * Vuelo curvo hasta un cartel: avanza hacia las máquinas y gira suavemente hacia la pantalla.
+   */
+  async flyToScreen(pageId) {
+    const screenPose = this.#getScreenPose(pageId);
+    if (!screenPose) return false;
+
+    this.#killCameraFlight();
+    this.#mode = 'flying';
+
+    const startPos = this.camera.position.clone();
+    const startQuat = this.camera.quaternion.clone();
+    const endQuat = this.#poseQuaternion(screenPose);
+    const control = this.#getMachinesWaypointPose().position; // punto de control (hacia las máquinas)
+    const progress = { t: 0 };
+    const tmp = new THREE.Vector3();
+
+    return new Promise((resolve) => {
+      const tween = gsap.to(progress, {
+        t: 1,
+        duration: 2.0,
+        ease: 'power2.inOut',
+        onUpdate: () => {
+          const t = progress.t;
+          const inv = 1 - t;
+          // Bezier cuadrática: curva suave pasando cerca de las máquinas.
+          this.camera.position
+            .copy(startPos).multiplyScalar(inv * inv)
+            .addScaledVector(control, 2 * inv * t)
+            .addScaledVector(screenPose.position, t * t);
+          // La rotación va un poco retrasada para que primero avance y luego gire.
+          const rotT = THREE.MathUtils.smoothstep(t, 0.15, 1);
+          this.camera.quaternion.slerpQuaternions(startQuat, endQuat, rotT);
+        },
+        onComplete: () => {
+          this.#snapCamera(screenPose);
+          this.#cameraFlight = null;
+          this.#mode = 'screen';
+          this.#activeScreenId = pageId;
+          resolve(true);
+        },
+      });
+      this.#cameraFlight = { tween, resolve };
+    });
   }
 
   /** Mantiene el encuadre correcto al redimensionar la ventana. */
@@ -1079,6 +1161,10 @@ export class SceneManager {
 
     if (this.#mode === 'menu') this.#snapCamera(menuPose);
     else if (this.#mode === 'game' && this.#activeMachineId) this.#snapCamera(this.#getTopDownPose(this.#activeMachineId));
+    else if (this.#mode === 'screen' && this.#activeScreenId) {
+      const pose = this.#getScreenPose(this.#activeScreenId);
+      if (pose) this.#snapCamera(pose);
+    }
   }
 
   // ------------------------------------------------------------------------

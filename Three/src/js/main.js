@@ -462,9 +462,21 @@ function selectMachine(machineId) {
 }
 
 /** Abre una página desde su cartel 3D (solo desde el menú). */
-function openMenuPage(pageId) {
+async function openMenuPage(pageId) {
   if (!menuReady || !fsm.is(GameState.MENU)) return;
-  fsm.transitionTo(pageId === 'HISTORY' ? GameState.HISTORY : GameState.HOW_TO_PLAY);
+  menuReady = false;
+  sceneManager.setHoveredTarget(null);
+  ui.setCursor('default');
+  await ui.hideMenu();
+
+  const arrived = await sceneManager.flyToScreen(pageId);
+  if (!arrived) {
+    await sceneManager.flyToMenu();
+    ui.showMenu();
+    menuReady = true;
+    return;
+  }
+  await fsm.transitionTo(pageId === 'HISTORY' ? GameState.HISTORY : GameState.HOW_TO_PLAY);
 }
 
 // ===========================================================================
@@ -496,7 +508,8 @@ fsm.register(GameState.MENU, {
       await Promise.all([sceneManager.unloadLevel(), sceneManager.flyToMenu()]);
       ui.showMenu();
     } else {
-      // Viene de una página de UI: la escena sigue tal cual estaba.
+      // Viene de una pagina de UI: la camara vuelve al menu.
+      await sceneManager.flyToMenu();
       ui.showMenu();
     }
     menuReady = true;
