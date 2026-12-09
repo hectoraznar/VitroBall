@@ -709,6 +709,14 @@ export class SceneManager {
     for (const { group } of this.#machines.values()) group.visible = visible;
   }
 
+  /** Muestra u oculta solo `Techo` y `Luz` de menu.glb. */
+  #setMenuRoomPartsVisible(visible) {
+    for (const name of ['Techo', 'Luz']) {
+      const object = this.#menuRoom?.getObjectByName(name);
+      if (object) object.visible = visible;
+    }
+  }
+
   #createStarfield() {
     const count = 1600;
     const positions = new Float32Array(count * 3);
@@ -1068,6 +1076,7 @@ export class SceneManager {
   async flyToMachine(machineId) {
     this.#activeMachineId = machineId;
     this.#activeScreenId = null;
+    setTimeout(() => this.#setMenuRoomPartsVisible(false), 800);
     const arrived = await this.#flyCamera(this.#getTopDownPose(machineId), 2.2);
     if (arrived) this.#mode = 'game';
     return arrived;
@@ -1220,6 +1229,7 @@ export class SceneManager {
     for (const material of this.#level.ownedMaterials) material.dispose();
     for (const material of this.#glassMaterials.splice(0)) material.dispose();
     this.#setMenuVisible(true);
+    setTimeout(() => this.#setMenuRoomPartsVisible(true), 500);
     this.#level = null;
     this.#activeMachineId = null;
   }
