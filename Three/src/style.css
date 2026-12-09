@@ -364,6 +364,24 @@ kbd {
   color: #ff6b85;
 }
 
+/* Selector de modo en el menú principal */
+.menu-mode {
+  position: absolute;
+  top: max(0.8rem, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  pointer-events: auto;
+  z-index: 5;
+}
+
+.menu-mode .mode-tab {
+  pointer-events: auto;
+}
+
 /* Selector de modo en Cómo jugar */
 .mode-tabs {
   display: flex;
