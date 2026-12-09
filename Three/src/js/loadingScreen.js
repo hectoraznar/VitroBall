@@ -1,8 +1,10 @@
 /**
  * src/js/loadingScreen.js
  * ---------------------------------------------------------------------------
- * Pantalla de carga: el título "Vitro Ball" donde la "o" de "Vitro" es un aro
- * neón (un agujero) y dentro rebota una bola.
+ * Pantalla de carga espacio-futurista: el título "Vitro Ball" donde la "o" de
+ * "Vitro" es un aro neón (un portal orbital) y dentro rebota una bola.
+ *
+ * Fondo de estrellas, nebulosa, planeta lejano y scanlines en capas DOM.
  *
  * El rebote es una mini simulación 2D (gravedad + colisión contra un círculo),
  * por eso las trayectorias son parábolas reales y no una animación en bucle.
@@ -12,6 +14,39 @@
 
 const RESTITUTION = 0.86; // energía que conserva la bola en cada choque
 const GRAVITY_FACTOR = 16; // gravedad = radio del aro * factor (escala con la tipografía)
+
+const SPACE_SHIP_SVG = `
+  <svg viewBox="0 0 48 24" focusable="false" aria-hidden="true">
+    <path
+      d="M1 12 14 3 14 8 38 8 45 12 38 16 14 16 14 21Z"
+      fill="currentColor"
+      stroke="#fff"
+      stroke-opacity=".62"
+      stroke-width=".7"
+      stroke-linejoin="round"
+    />
+    <path d="M14 8 24 3 35 8Z" fill="currentColor" opacity=".78" stroke="#fff" stroke-opacity=".3" stroke-width=".45" />
+    <path d="M14 16 24 21 35 16Z" fill="currentColor" opacity=".78" stroke="#fff" stroke-opacity=".3" stroke-width=".45" />
+    <path d="M24 3 24 8" stroke="#fff" stroke-opacity=".45" stroke-width=".5" />
+    <path d="M24 21 24 16" stroke="#fff" stroke-opacity=".45" stroke-width=".5" />
+    <path d="M17 10 33 10" stroke="#fff" stroke-opacity=".42" stroke-width=".45" />
+    <path d="M17 14 33 14" stroke="#fff" stroke-opacity=".42" stroke-width=".45" />
+    <path d="M18 12 34 12" stroke="#000" stroke-opacity=".28" stroke-width=".5" />
+    <path d="M24 8 24 16" stroke="#fff" stroke-opacity=".32" stroke-width=".45" />
+    <path d="M30 8 30 16" stroke="#fff" stroke-opacity=".32" stroke-width=".45" />
+    <path d="M17 10 24 8 24 16 17 14Z" fill="#fff" opacity=".2" />
+    <circle cx="9" cy="12" r="3" fill="#e8fbff" stroke="#fff" stroke-opacity=".55" stroke-width=".45" />
+    <circle cx="9" cy="12" r="1.35" fill="currentColor" opacity=".48" />
+    <path d="M9 8.4 13 8.4" stroke="#fff" stroke-opacity=".4" stroke-width=".45" />
+    <path d="M9 15.6 13 15.6" stroke="#fff" stroke-opacity=".4" stroke-width=".45" />
+    <rect x="38" y="4" width="5" height="4" rx="1" fill="currentColor" opacity=".55" />
+    <rect x="38" y="16" width="5" height="4" rx="1" fill="currentColor" opacity=".55" />
+    <rect x="39" y="9" width="5" height="6" rx="1" fill="#fff" opacity=".88" />
+    <rect x="43" y="10" width="1" height="4" rx=".5" fill="currentColor" opacity=".55" />
+    <rect x="42" y="5" width="1.5" height="2" rx=".4" fill="#fff" opacity=".65" />
+    <rect x="42" y="17" width="1.5" height="2" rx=".4" fill="#fff" opacity=".65" />
+  </svg>
+`;
 
 export class LoadingScreen {
   #root;
@@ -34,7 +69,15 @@ export class LoadingScreen {
     this.#root = document.createElement('div');
     this.#root.className = 'loading';
     this.#root.innerHTML = `
-      <div class="loading__stars" aria-hidden="true"></div>
+      <div class="loading__stars loading__stars--far" aria-hidden="true"></div>
+      <div class="loading__stars loading__stars--near" aria-hidden="true"></div>
+      <div class="loading__nebula" aria-hidden="true"></div>
+      <div class="loading__planet" aria-hidden="true"><span class="loading__moon"></span></div>
+      <div class="loading__comet" aria-hidden="true"></div>
+      <span class="loading__ship loading__ship--lead" aria-hidden="true">${SPACE_SHIP_SVG}</span>
+      <span class="loading__ship loading__ship--chaser" aria-hidden="true">${SPACE_SHIP_SVG}</span>
+      <div class="loading__scanlines" aria-hidden="true"></div>
+      <div class="loading__frame" aria-hidden="true"></div>
       <h1 class="loading__title" aria-label="Vitro Ball">
         <span aria-hidden="true">Vitr<span class="loading__o"><span class="loading__ball"></span></span></span>
         <span aria-hidden="true">Ball</span>
