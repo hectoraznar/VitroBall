@@ -1297,7 +1297,6 @@ export class SceneManager {
 
     // Piezas de la caja: botones del frente, LEDs rojos (vidas) y pantallas (marcador).
     shell.updateMatrixWorld(true);
-    const cabinetCenter = new THREE.Box3().setFromObject(shell).getCenter(new THREE.Vector3());
     const gameX = (v) => v.clone().applyMatrix4(matrix).x;
     const buttons = [];
     const leds = [];
@@ -1317,13 +1316,25 @@ export class SceneManager {
       else if (!/^Cilindro/.test(node.name) || mats.includes('Metal')) continue;
       else if (c.y > 16) leds.push({ name: node.name, x: gameX(c) });
       else if (c.y < 13 && size.x > 0.8 && size.z > 0.8) {
-        // Se hunde hacia dentro del mueble por su eje horizontal principal.
-        const to = cabinetCenter.clone().sub(c);
-        const dir = Math.abs(to.x) > Math.abs(to.z) ? new THREE.Vector3(Math.sign(to.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(to.z));
-        buttons.push({ name: node.name, x: gameX(c), dir });
+        // El botón es un cilindro montado en el lateral: se hunde a lo largo de su propio eje
+        // (Y local del cilindro). El sentido se decide por pareja (una por jugador).
+        const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(node.quaternion).normalize();
+        buttons.push({ name: node.name, x: gameX(c), c, axis });
       }
     }
     const byX = (a, b) => a.x - b.x;
+    const sortedButtons = buttons.sort(byX);
+    // Cada jugador tiene dos botones (izquierdo y derecho): ambos se hunden hacia el centro
+    // de su pareja (en 1 jugador coincide con el centro del mueble; en 2, cada jugador con el suyo).
+    for (let i = 0; i < sortedButtons.length; i += 2) {
+      const pair = sortedButtons.slice(i, i + 2);
+      const mid = pair.reduce((acc, b) => acc.add(b.c), new THREE.Vector3()).multiplyScalar(1 / pair.length);
+      for (const b of pair) {
+        b.dir = b.axis.clone().multiplyScalar(new THREE.Vector3().subVectors(mid, b.c).dot(b.axis) >= 0 ? 1 : -1);
+        delete b.c;
+        delete b.axis;
+      }
+    }
     // Puntos que la cámara no puede cortar: la mesa entera y las pantallas, LEDs y botones del mueble.
     const focus = [];
     const { width, length } = layout.table;
@@ -1334,7 +1345,7 @@ export class SceneManager {
       const b = new THREE.Box3().setFromObject(node, true);
       for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) focus.push(new THREE.Vector3(x, y, z).applyMatrix4(matrix));
     }
-    this.#cabinetFits.set(layout.id, { matrix, focus, buttons: buttons.sort(byX), leds: leds.sort(byX), screens: screens.sort(byX) });
+    this.#cabinetFits.set(layout.id, { matrix, focus, buttons: sortedButtons, leds: leds.sort(byX), screens: screens.sort(byX) });
   }
 
   /**
@@ -1400,6 +1411,13 @@ export class SceneManager {
     if (!button) return;
     const target = button.rest.clone().addScaledVector(button.dir, pressed ? 0.3 : 0);
     gsap.to(button.node.position, { x: target.x, y: target.y, z: target.z, duration: pressed ? 0.06 : 0.14, ease: 'power2.out', overwrite: true });
+  }
+
+  /** Suelta todos los botones del mueble (al perder el foco o salir de la partida). */
+  releaseCabinetButtons() {
+    const cabinet = this.#level?.cabinet;
+    if (!cabinet) return;
+    for (const b of cabinet.buttons) this.pressCabinetButton(b.player, b.side, false);
   }
 
   /**

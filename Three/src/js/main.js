@@ -682,6 +682,7 @@ function releaseAllFlippers() {
   heldKeys.clear();
   activeTouches.clear();
   physics.releaseFlippers();
+  sceneManager.releaseCabinetButtons();
 }
 
 window.addEventListener('keydown', (event) => {
