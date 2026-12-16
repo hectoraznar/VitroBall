@@ -111,6 +111,7 @@ export class UIManager {
    *   onBackToMenu: () => void,
    *   onExitGame: () => void,
    *   onRestart: () => void,
+   *   onGameModeChange?: (mode: 'normal'|'coreano') => void,
    * }} callbacks
    */
   constructor(root, callbacks) {
@@ -121,6 +122,7 @@ export class UIManager {
     this.labelSizes = new Map(); // id -> { width, height } medidos en este viewport
     this.labelSizesViewport = -1;
 
+    this.gameMode = 'normal'; // 'normal' | 'coreano'
     this.menuLayer = this.#buildMenu();
     this.pageLayer = this.#buildPage();
     this.hudLayer = this.#buildHud();
@@ -165,6 +167,20 @@ export class UIManager {
   #buildMenu() {
     const layer = this.#createLayer('menu');
 
+    // Selector de modo: normal (una bola) o coreano (tres bolas a la vez).
+    const modeSelect = document.createElement('div');
+    modeSelect.className = 'menu-mode menu-mode-select';
+    modeSelect.setAttribute('role', 'group');
+    modeSelect.setAttribute('aria-label', 'Modo de juego');
+    modeSelect.innerHTML = `
+      <button type="button" class="mode-tab" data-game-mode="normal" aria-selected="true">Modo normal</button>
+      <button type="button" class="mode-tab mode-tab--versus" data-game-mode="coreano" aria-selected="false">Modo coreano</button>
+    `;
+    modeSelect.querySelectorAll('[data-game-mode]').forEach((button) => {
+      button.addEventListener('click', () => this.setGameMode(button.dataset.gameMode));
+    });
+    layer.append(modeSelect);
+
     const machines = [
       { id: 'machine1', text: 'Solitario' },
       { id: 'machine2', text: 'Multijugador' },
@@ -185,6 +201,19 @@ export class UIManager {
     }
 
     return layer;
+  }
+
+  /** Modo de juego elegido en el menú: 'normal' (una bola) o 'coreano' (tres a la vez). */
+  setGameMode(mode) {
+    this.gameMode = mode === 'coreano' ? 'coreano' : 'normal';
+    this.menuLayer.querySelectorAll('[data-game-mode]').forEach((button) => {
+      button.setAttribute('aria-selected', String(button.dataset.gameMode === this.gameMode));
+    });
+    this.callbacks.onGameModeChange?.(this.gameMode);
+  }
+
+  getGameMode() {
+    return this.gameMode;
   }
 
   showMenu() {

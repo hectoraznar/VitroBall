@@ -31,6 +31,7 @@ import { SceneManager, LEVEL_LAYOUTS, MACHINE_IDS } from './sceneManager.js';
 import { PhysicsWorld } from './physics.js';
 import { randomSpots } from './spawner.js';
 import { UIManager } from './uiManager.js';
+import { AudioManager } from './audioManager.js';
 
 // ===========================================================================
 // 1. Renderer + post-procesado (bloom para el efecto neón)
@@ -50,6 +51,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 
 const sceneManager = new SceneManager({ aspect: window.innerWidth / window.innerHeight });
+const audio = new AudioManager();
 
 let composer = null;
 if (USE_BLOOM) {
@@ -94,6 +96,10 @@ const RULES = Object.freeze({
   crossPoints: 50, // multijugador: pasar la bola a la mesa rival
   drainBonus: 500, // multijugador: el rival pierde una bola
 });
+
+/** Bolas simultáneas en la mesa. */
+const COREANO_BALL_COUNT = 3; // modo coreano
+const BALL_COUNT = Object.freeze({ normal: 1, coreano: COREANO_BALL_COUNT });
 
 /**
  * Multiplicadores de puntos (multiplier_x*.glb): aparece uno en cada mesa en un
@@ -155,6 +161,7 @@ const playerStyles = ['default', 'default'];
 
 const session = {
   mode: 'solo',
+  gameMode: 'normal', // 'normal' (una bola) | 'coreano' (tres a la vez)
   scores: [0],
   balls: [RULES.balls],
   ballSide: 0, // jugador en cuya mesa está la bola (se resalta en el HUD)
@@ -212,7 +219,12 @@ function startGame() {
   releaseAllFlippers();
   // En solitario no hay estilos ni habilidades: empieza el pinball directamente.
   // En multijugador se conserva el selector de estilos y su funcionamiento original.
-  physics.buildLevel(layout, currentLevel.meshes, { server, serving: false });
+  physics.buildLevel(layout, currentLevel.meshes, {
+    server,
+    serving: false,
+    ballCount: BALL_COUNT[session.gameMode] ?? 1, // modo coreano: 3 bolas a la vez
+    gameMode: session.gameMode, // 'normal' | 'coreano': en coreano, al drenar se repone otra
+  });
   // Pistas de impulso nuevas en cada partida: 2-3 por mesa, en sitios al azar de esa mesa.
   session.boosts = [];
   const [min, max] = BOOSTS[layout.mode];
@@ -237,6 +249,8 @@ function beginPlay() {
   session.started = true;
   ui.hideStylePicker();
   physics.startServing();
+  audio.playStart();
+  audio.startMusic();
 }
 
 /** Usa la habilidad VITRO de un jugador. */
@@ -297,6 +311,7 @@ function takenSpots() {
 function collectMultiplier(mult, factor) {
   if (mult.time > 0) mult.queue.push(factor);
   else Object.assign(mult, { factor, time: MULTIPLIERS.duration });
+  audio.playMultiplier();
 }
 
 /** Avanza el multiplicador activo; al acabar entra el siguiente de la cola (o vuelve a x1). */
@@ -313,7 +328,7 @@ function advanceMultiplier(mult, dt) {
 function tickMultipliers(dt) {
   if (!session.started || session.over || !physics.isActive) return;
   const layout = LEVEL_LAYOUTS[currentLevel.machineId];
-  const ball = physics.ball?.position;
+  const balls = physics.inPlayPositions; // [x, z] de cada bola en juego (1 o 3)
   let changed = false;
 
   session.pads.forEach((pad, player) => {
@@ -332,7 +347,7 @@ function tickMultipliers(dt) {
       sceneManager.setMultiplierPad(player, pad.type, pad.pos);
       return;
     }
-    if (ball && Math.hypot(ball.x - pad.pos[0], ball.z - pad.pos[1]) < MULTIPLIERS.radius) {
+    if (balls.some(([x, z]) => Math.hypot(x - pad.pos[0], z - pad.pos[1]) < MULTIPLIERS.radius)) {
       collectMultiplier(session.mult[player], pad.factor);
       changed = true;
     } else {
@@ -376,7 +391,7 @@ function tickBlackHoles(dt) {
 
 /** Guarda el mejor marcador local de cada modo. */
 function saveRecord(score) {
-  const key = `vitroball-best-${session.mode}`;
+  const key = `vitroball-best-${session.mode}${session.gameMode === 'coreano' ? '-coreano' : ''}`;
   let best = 0;
   try {
     best = Number(localStorage.getItem(key)) || 0;
@@ -391,6 +406,8 @@ function saveRecord(score) {
 function endGame(loser) {
   session.over = true;
   physics.stopServing();
+  audio.playGameOver();
+  audio.stopMusic();
 
   const fmt = (n) => n.toLocaleString('es-ES');
   const { best, isNew } = saveRecord(Math.max(...session.scores));
@@ -413,6 +430,7 @@ function endGame(loser) {
 const physics = new PhysicsWorld({
   onBumperHit: (id, points, player) => {
     sceneManager.flashBumper(id);
+    audio.playBumper();
     if (session.over) return;
     session.scores[player] += Math.round(points * (session.mult[player]?.factor ?? 1));
     refreshHud();
@@ -422,12 +440,31 @@ const physics = new PhysicsWorld({
     if (!session.over) session.scores[fromPlayer] += RULES.crossPoints;
     refreshHud();
   },
-  onTeleport: () => sceneManager.pulseBlackHoles(),
+  onTeleport: () => {
+    sceneManager.pulseBlackHoles();
+    audio.playTeleport();
+  },
+  onBoost: () => audio.playBoost(),
+  onCollision: (strength, kind) => {
+    // Los bumpers ya tienen su sonido propio (onBumperHit).
+    if (kind === 'bumper') return;
+    // Ignora roces muy suaves (bola rodando) para no hacer ruido constante.
+    if (strength < 0.08) return;
+    audio.playCollision(strength);
+  },
   onDrain: (player) => {
     if (session.over) return;
-    session.balls[player] -= 1;
+    audio.playDrain();
     session.ballSide = player; // la siguiente bola sale hacia quien la perdió
     if (session.mode === 'versus') session.scores[1 - player] += RULES.drainBonus;
+
+    if (session.gameMode === 'coreano') {
+      // No se pierde vida: la bola perdida se repone para mantener 3 bolas activas.
+      refreshHud();
+      return;
+    }
+
+    session.balls[player] -= 1;
     refreshHud();
     if (session.balls[player] === 0) endGame(player);
   },
@@ -438,7 +475,8 @@ const fsm = new StateManager();
 const ui = new UIManager(document.getElementById('ui-root'), {
   onSelectMachine: (id) => selectMachine(id),
   onHoverMachine: (id) => sceneManager.setHovered(id),
-  onPlayMachine: (id) => fsm.transitionTo(GameState.TRANSITION, { machineId: id }),
+  onPlayMachine: (id) =>
+    fsm.transitionTo(GameState.TRANSITION, { machineId: id, gameMode: ui.getGameMode() }),
   onBackToMenu: () => fsm.transitionTo(GameState.MENU),
   onExitGame: () => fsm.transitionTo(GameState.MENU),
   onStyleChange: (player, style) => {
@@ -458,7 +496,9 @@ let menuReady = false;
 
 /** Inicia la transición hacia una máquina (solo desde el menú). */
 function selectMachine(machineId) {
-  if (menuReady && fsm.is(GameState.MENU)) fsm.transitionTo(GameState.TRANSITION, { machineId });
+  if (menuReady && fsm.is(GameState.MENU)) {
+    fsm.transitionTo(GameState.TRANSITION, { machineId, gameMode: ui.getGameMode() });
+  }
 }
 
 /** Abre una página desde su cartel 3D (solo desde el menú). */
@@ -534,6 +574,7 @@ fsm.register(GameState.MENU, {
 fsm.register(GameState.TRANSITION, {
   async onEnter({ payload }) {
     const { machineId } = payload;
+    const gameMode = payload.gameMode === 'coreano' ? 'coreano' : 'normal';
 
     // 1) La cámara vuela hasta la vista de pájaro sobre la máquina elegida.
     const arrived = await sceneManager.flyToMachine(machineId);
@@ -544,7 +585,7 @@ fsm.register(GameState.TRANSITION, {
     currentLevel = { machineId, meshes };
 
     // 3) Empieza la partida (GAMEPLAY crea la física).
-    await fsm.transitionTo(GameState.GAMEPLAY, { machineId });
+    await fsm.transitionTo(GameState.GAMEPLAY, { machineId, gameMode });
   },
 });
 
@@ -552,6 +593,7 @@ fsm.register(GameState.GAMEPLAY, {
   onEnter({ payload }) {
     const layout = LEVEL_LAYOUTS[payload.machineId];
     ui.showHud({ players: layout.players, mode: layout.mode });
+    session.gameMode = payload.gameMode === 'coreano' ? 'coreano' : 'normal';
     startGame();
   },
   async onExit() {
@@ -585,6 +627,8 @@ function toNdc(event) {
 // --- Ratón / toque sobre el canvas ---
 const activeTouches = new Map(); // pointerId -> { player, side }
 
+window.addEventListener('pointerdown', () => audio.unlock(), { passive: true });
+
 canvas.addEventListener('pointermove', (event) => {
   if (!menuReady || !fsm.is(GameState.MENU)) return;
   const target = sceneManager.pickMenuTarget(...toNdc(event).toArray());
@@ -604,7 +648,10 @@ canvas.addEventListener('click', (event) => {
 const sameControl = (a, b) => a && b && a.player === b.player && a.part === b.part;
 
 function pressControl({ player, part }, pressed) {
-  if (part === 'left' || part === 'right') sceneManager.pressCabinetButton(player, part, pressed);
+  if (part === 'left' || part === 'right') {
+    sceneManager.pressCabinetButton(player, part, pressed);
+    if (pressed) audio.playFlipper();
+  }
   // Mientras se eligen estilos, la tecla del muelle también empieza la partida.
   if (!session.started) {
     if (pressed && part === 'plunger') beginPlay();
@@ -612,8 +659,15 @@ function pressControl({ player, part }, pressed) {
   }
   if (part === 'vitro') {
     if (pressed) useVitro(player);
-  } else if (part === 'plunger') physics.setPlunger(player, pressed);
-  else physics.setFlipper(player, part, pressed);
+  } else if (part === 'plunger') {
+    if (!pressed) {
+      // Al soltar: disparo. Sonido proporcional a la carga del muelle.
+      const plunger = physics.plungers.find((p) => p.player === player);
+      const power = plunger?.tension ?? 0.4;
+      if (plunger?.pulling || power > 0) audio.playLaunch(power);
+    }
+    physics.setPlunger(player, pressed);
+  } else physics.setFlipper(player, part, pressed);
 }
 
 /**
@@ -686,6 +740,7 @@ function releaseAllFlippers() {
 }
 
 window.addEventListener('keydown', (event) => {
+  audio.unlock();
   if (event.code === 'Escape') {
     if (fsm.is(GameState.GAMEPLAY, GameState.HISTORY, GameState.HOW_TO_PLAY)) fsm.transitionTo(GameState.MENU);
     return;

@@ -66,35 +66,29 @@ export class PhysicsWorld {
    *           onDrain?: (player: number) => void,
    *           onBoost?: (player: number) => void,
    *           onTeleport?: (from: number[], to: number[]) => void,
-   *           onRecover?: (x: number, z: number) => void }} callbacks
+   *           onRecover?: (x: number, z: number) => void,
+   *           onCollision?: (strength: number, kind: string) => void }} callbacks
    *   player = índice del jugador (0 = J1, 1 = J2). En solitario siempre 0.
    */
   constructor(callbacks = {}) {
     this.callbacks = callbacks;
     this.world = null;
-    this.ball = null;
-    this.ballMesh = null;
+    this.balls = []; // por bola: { body, mesh, inPlay, stuck, holeLock, holeReadyAt, boostReadyAt, lastHitter, ballSide, pendingKicks, flipperKick, onCollide }
+    this.ballCount = 1; // bolas simultáneas en juego (modo normal = 1, modo coreano = 3)
+    this.gameMode = 'normal'; // 'normal' | 'coreano'
+    this.ballMesh = null; // alias: mesh de la primera bola
     this.flippers = [];
     this.plungers = [];
     this.movers = []; // meteoritos: van en línea recta y rebotan al chocar
     this.boosts = []; // [{ player, pos: [x, z] }] pistas de impulso de esta partida (al azar)
     this.holes = null; // [[x, z], [x, z]] pareja de agujeros negros activa (o null)
-    this._holeLock = -1; // agujero por el que acaba de salir la bola: no cuenta hasta que se aleje
-    this._holeReadyAt = 0;
     this.layout = null;
 
     this._time = 0;
-    this._flipperKick = false;
-    this._boostReadyAt = 0;
     this._accumulator = 0;
     this._spawnTimer = 0;
-    this._ballInPlay = false;
-    this._pendingKicks = [];
-    this._stuck = { x: 0, z: 0, t: 0, tries: 0, rx: 1e9, rz: 1e9 }; // detector de bola atascada
     this._serving = true; // false al terminar la partida: no se lanzan más bolas
     this._server = 0; // jugador hacia el que sale la próxima bola
-    this._ballSide = 0; // mitad en la que está la bola (con margen, ver crossMargin)
-    this._lastHitter = null; // último jugador que tocó la bola con un flipper
     this._tilted = new Set(); // jugadores con los flippers bloqueados (TILT)
     this.ghost = false; // habilidad Ninja: la bola se vuelve invisible
   }
@@ -104,23 +98,69 @@ export class PhysicsWorld {
     return this.world !== null;
   }
 
+  /** Cuerpo físico de una bola en juego (la primera; compatibilidad con el modo normal). */
+  get ball() {
+    return (this.balls.find((rec) => rec.inPlay) ?? this.balls[0])?.body ?? null;
+  }
+
+  /** Cuerpos de las bolas actualmente en juego. */
+  get ballsInPlay() {
+    return this.balls.filter((rec) => rec.inPlay).map((rec) => rec.body);
+  }
+
+  /** Posiciones [x, z] de las bolas en juego. */
+  get inPlayPositions() {
+    return this.ballsInPlay.map((body) => [body.position.x, body.position.z]);
+  }
+
+  /** Bolas en juego (registros internos). */
+  #inPlay() {
+    return this.balls.filter((rec) => rec.inPlay);
+  }
+
+  /** ¿Hay alguna bola en juego? */
+  #anyInPlay() {
+    return this.balls.some((rec) => rec.inPlay);
+  }
+
+  /** Registro interno nuevo para una bola. */
+  #makeBallRecord() {
+    return {
+      body: null,
+      mesh: null,
+      inPlay: false,
+      stuck: { x: 0, z: 0, t: 0, tries: 0, rx: 1e9, rz: 1e9 }, // detector de bola atascada
+      holeLock: -1, // agujero por el que acaba de salir la bola: no cuenta hasta que se aleje
+      holeReadyAt: 0,
+      boostReadyAt: 0,
+      lastHitter: null, // último jugador que tocó la bola con un flipper
+      ballSide: 0, // mitad en la que está la bola (con margen, ver crossMargin)
+      pendingKicks: [], // bumpers golpeados pendientes de aplicar
+      flipperKick: false,
+      onCollide: null,
+    };
+  }
+
   /**
    * Construye el mundo físico de una mesa.
    * @param {object} layout  Layout del nivel (datos puros).
-   * @param {{ ball: THREE.Object3D, flippers: Record<string, THREE.Object3D> }} meshes
-   * @param {{ server?: number, serving?: boolean }} options
+   * @param {{ ball?: THREE.Object3D, balls?: THREE.Object3D[], flippers: Record<string, THREE.Object3D> }} meshes
+   * @param {{ server?: number, serving?: boolean, ballCount?: number, gameMode?: string }} options
    *   server: jugador hacia el que sale la primera bola. serving: false = espera a startServing().
+   *   ballCount: bolas simultáneas (1 normal, 3 en modo coreano).
+   *   gameMode: 'normal' | 'coreano'.
    */
-  buildLevel(layout, meshes, { server = 0, serving = true } = {}) {
+  buildLevel(layout, meshes, { server = 0, serving = true, ballCount = 1, gameMode = 'normal' } = {}) {
     this.dispose();
     this.layout = layout;
-    this.ballMesh = meshes.ball;
+    this.ballMesh = meshes.balls?.[0] ?? meshes.ball ?? null;
+    this.ballCount = Math.max(1, Math.floor(ballCount));
+    this.gameMode = gameMode; // 'normal' | 'coreano'
     this._serving = serving;
     this._server = server;
     this._tilted.clear();
     this.boosts = [];
     this.holes = null;
-    this._holeLock = -1;
     this.ghost = false;
 
     const world = new CANNON.World({
@@ -137,11 +177,11 @@ export class PhysicsWorld {
     this.#createBumpers(layout);
     this.#createFlippers(layout, meshes.flippers);
     this.#createPlungers(layout, meshes.plungers);
-    this.#createBall(layout);
+    this.#createBall(layout, meshes);
     this.#createMeteorObstacles(layout);
 
-    // La bola espera un instante antes de caer: así el jugador la ve aparecer.
-    this.#parkBall(PHYSICS_CONFIG.spawnDelay);
+    // La primera bola (o la saca de bolas) espera un instante antes de caer: así se ve aparecer.
+    this._spawnTimer = PHYSICS_CONFIG.spawnDelay;
   }
 
   /**
@@ -171,10 +211,11 @@ export class PhysicsWorld {
     this._serving = true;
   }
 
-  /** Habilidad Default: sacude la mesa y empuja la bola. false si no hay bola que sacudir. */
+  /** Habilidad Default: sacude la mesa y empuja una bola. false si no hay bola que sacudir. */
   nudge() {
-    const { ball } = this;
-    if (!this._ballInPlay || this.#inLane(ball.position)) return false;
+    const rec = this.#inPlay().find((r) => !this.#inLane(r.body.position));
+    if (!rec) return false;
+    const ball = rec.body;
     ball.velocity.x += (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 3);
     ball.velocity.z -= 9;
     return true;
@@ -201,8 +242,8 @@ export class PhysicsWorld {
     while (this._accumulator >= step) {
       this._accumulator -= step;
 
-      // Bola "aparcando" tras un desagüe o al empezar.
-      if (!this._ballInPlay && this._serving) {
+      // Bola(s) "aparcando" tras un desagüe o al empezar.
+      if (!this.#anyInPlay() && this._serving) {
         this._spawnTimer -= step;
         if (this._spawnTimer <= 0) this.#launchBall();
       }
@@ -212,7 +253,8 @@ export class PhysicsWorld {
       this.#stepPlungers(step);
       this.#stepMovers(step);
       this.world.step(step);
-      this.#afterStep();
+      // Procesa cada bola en juego (puede que alguna se retire por desagüe en este paso).
+      for (const rec of [...this.#inPlay()]) this.#afterStep(rec);
     }
 
     this.#syncMeshes();
@@ -220,17 +262,18 @@ export class PhysicsWorld {
 
   /** Libera el mundo físico (al salir de la partida). */
   dispose() {
-    if (this.ball) this.ball.removeEventListener('collide', this._onBallCollide);
+    for (const rec of this.balls) {
+      if (rec.body && rec.onCollide) rec.body.removeEventListener('collide', rec.onCollide);
+    }
     this.world = null;
-    this.ball = null;
+    this.balls = [];
     this.ballMesh = null;
     this.flippers = [];
     this.plungers = [];
     this.movers = [];
     this.layout = null;
-    this._pendingKicks = [];
     this._accumulator = 0;
-    this._ballInPlay = false;
+    this._spawnTimer = 0;
   }
 
   // ------------------------------------------------------------------------
@@ -355,24 +398,40 @@ export class PhysicsWorld {
     }
   }
 
-  #createBall({ ball }) {
-    this.ball = new CANNON.Body({
-      mass: 1,
-      material: this.mats.ball,
-      shape: new CANNON.Sphere(ball.radius),
-      linearDamping: 0.02,
-      angularDamping: 0.3,
-    });
-    this._onBallCollide = (event) => {
-      const data = event.body?.userData;
-      if (data?.type === 'bumper') this._pendingKicks.push(event.body);
-      else if (data?.type === 'flipper') {
-        this._lastHitter = data.player;
-        // Flipper subiendo: golpe extra hacia arriba (palancas más fuertes).
-        if (Math.abs(event.body.angularVelocity.y) > 1) this._flipperKick = true;
-      }
-    };
-    this.ball.addEventListener('collide', this._onBallCollide);
+  #createBall({ ball }, meshes = {}) {
+    const ballMeshes = meshes.balls ?? (meshes.ball ? [meshes.ball] : []);
+    this.balls = [];
+    for (let i = 0; i < this.ballCount; i++) {
+      const rec = this.#makeBallRecord();
+      rec.mesh = ballMeshes[i] ?? null;
+      rec.body = new CANNON.Body({
+        mass: 1,
+        material: this.mats.ball,
+        shape: new CANNON.Sphere(ball.radius),
+        linearDamping: 0.02,
+        angularDamping: 0.3,
+      });
+      rec.onCollide = (event) => {
+        const data = event.body?.userData;
+        if (data?.type === 'bumper') rec.pendingKicks.push(event.body);
+        else if (data?.type === 'flipper') {
+          rec.lastHitter = data.player;
+          // Flipper subiendo: golpe extra hacia arriba (palancas más fuertes).
+          if (Math.abs(event.body.angularVelocity.y) > 1) rec.flipperKick = true;
+        }
+
+        // Sonido de choque: intensidad según la velocidad de impacto.
+        const v = rec.body?.velocity;
+        if (v) {
+          const speed = Math.hypot(v.x, v.y, v.z);
+          const strength = Math.min(1, speed / 35);
+          const kind = data?.type === 'bumper' ? 'bumper' : data?.type === 'flipper' ? 'flipper' : 'wall';
+          this.callbacks.onCollision?.(strength, kind);
+        }
+      };
+      rec.body.addEventListener('collide', rec.onCollide);
+      this.balls.push(rec);
+    }
   }
 
   // ------------------------------------------------------------------------
@@ -406,10 +465,13 @@ export class PhysicsWorld {
   }
 
   #stepPlungers(dt) {
-    const { ball } = this;
+    const inPlay = this.#inPlay();
     for (const p of this.plungers) {
       const [cx, cz] = p.center;
-      const ballHere = this._ballInPlay && Math.abs(ball.position.x - cx) < 1 && ball.position.z > cz - 1;
+      // Bola actualmente en el muelle (misma condición, buscando entre todas las bolas).
+      const rec = inPlay.find((r) => Math.abs(r.body.position.x - cx) < 1 && r.body.position.z > cz - 1);
+      const ballHere = Boolean(rec);
+      const ball = rec?.body;
       if (p.pulling) {
         p.tension = Math.min(1, p.tension + dt / PHYSICS_CONFIG.plungerPullTime);
         if (!ballHere) continue;
@@ -427,6 +489,8 @@ export class PhysicsWorld {
           ball.velocity.set(0, 0, -speed);
           // Sale rodando (no deslizando): así no pierde velocidad al empezar a girar.
           ball.angularVelocity.set(-speed / this.layout.ball.radius, 0, 0);
+          // Modo coreano: al disparar salen las bolas extra a la vez, no al iniciar.
+          this.#serveExtraBalls(rec, p);
         }
         p.tension = 0;
       }
@@ -441,8 +505,11 @@ export class PhysicsWorld {
   /** Pareja de agujeros negros ([[x, z], [x, z]]) o null para quitarlos. */
   setBlackHoles(holes) {
     this.holes = holes;
-    const p = this.ball?.position;
-    this._holeLock = holes && p ? holes.findIndex((h) => Math.hypot(p.x - h[0], p.z - h[1]) < PHYSICS_CONFIG.holeRadius + 0.45) : -1;
+    for (const rec of this.#inPlay()) {
+      const p = rec.body.position;
+      rec.holeLock = holes ? holes.findIndex((h) => Math.hypot(p.x - h[0], p.z - h[1]) < PHYSICS_CONFIG.holeRadius + 0.45) : -1;
+    }
+    if (!holes) for (const rec of this.balls) rec.holeLock = -1;
   }
 
   /**
@@ -563,10 +630,10 @@ export class PhysicsWorld {
       const dist = Math.hypot(dx, dz);
       if (dist < R + o.r && dist > 1e-6) reflected = bounce(m, dx / dist, dz / dist, R + o.r - dist) || reflected;
     }
-    // La bola también es un obstáculo: el meteorito rebota (y Cannon empuja a la bola).
-    if (this._ballInPlay) {
-      const dx = px - this.ball.position.x;
-      const dz = pz - this.ball.position.z;
+    // Cada bola en juego es un obstáculo: el meteorito rebota (y Cannon empuja a la bola).
+    for (const rec of this.#inPlay()) {
+      const dx = px - rec.body.position.x;
+      const dz = pz - rec.body.position.z;
       const dist = Math.hypot(dx, dz);
       if (dist < R + this.layout.ball.radius && dist > 1e-6) reflected = bounce(m, dx / dist, dz / dist, 0) || reflected;
     }
@@ -578,12 +645,13 @@ export class PhysicsWorld {
     return this.layout.halves.some(({ lane, laneTop = -6 }) => position.z > laneTop && position.x > lane[0] && position.x < lane[1]);
   }
 
-  #afterStep() {
-    const { ball } = this;
-    if (!this._ballInPlay) return;
+  /** Procesa una bola tras un paso de física. */
+  #afterStep(rec) {
+    const ball = rec.body;
+    if (!rec.inPlay) return;
 
     // Impulsos de los bumpers (se aplican tras el paso para no pelear con el solver).
-    for (const bumper of this._pendingKicks) {
+    for (const bumper of rec.pendingKicks) {
       const data = bumper.userData;
       const dx = ball.position.x - bumper.position.x;
       const dz = ball.position.z - bumper.position.z;
@@ -595,17 +663,17 @@ export class PhysicsWorld {
         // Estrella: rebota siempre, pero no repite puntos mientras la bola sigue encima.
         const scores = this._time - data.lastHit > PHYSICS_CONFIG.starCooldown;
         data.lastHit = this._time;
-        if (scores) this.callbacks.onBumperHit?.(data.id, data.points, this.#pointsOwner(bumper));
+        if (scores) this.callbacks.onBumperHit?.(data.id, data.points, this.#pointsOwner(bumper, rec));
         continue;
       }
       // Los puntos son de quien golpeó la bola; si nadie la ha tocado aún, del dueño de esa mitad.
-      this.callbacks.onBumperHit?.(data.id, data.points, this.#pointsOwner(bumper));
+      this.callbacks.onBumperHit?.(data.id, data.points, this.#pointsOwner(bumper, rec));
     }
-    this._pendingKicks.length = 0;
+    rec.pendingKicks.length = 0;
 
     // Flipper subiendo que toca la bola: empujón extra hacia arriba.
-    if (this._flipperKick) {
-      this._flipperKick = false;
+    if (rec.flipperKick) {
+      rec.flipperKick = false;
       if (ball.velocity.z < 0) ball.velocity.z -= PHYSICS_CONFIG.flipperKick;
     }
 
@@ -614,8 +682,8 @@ export class PhysicsWorld {
       const { holeRadius: radius, holeExitSpeed } = PHYSICS_CONFIG;
       const dist = (h) => Math.hypot(ball.position.x - h[0], ball.position.z - h[1]);
       // El agujero de salida no cuenta hasta que la bola se aleja de él: sin bucles.
-      if (this._holeLock >= 0 && dist(this.holes[this._holeLock]) > radius + 0.45) this._holeLock = -1;
-      const entry = this._time < this._holeReadyAt ? -1 : this.holes.findIndex((h, i) => i !== this._holeLock && dist(h) < radius);
+      if (rec.holeLock >= 0 && dist(this.holes[rec.holeLock]) > radius + 0.45) rec.holeLock = -1;
+      const entry = this._time < rec.holeReadyAt ? -1 : this.holes.findIndex((h, i) => i !== rec.holeLock && dist(h) < radius);
       if (entry >= 0) {
         const exit = 1 - entry;
         const [x, z] = this.holes[exit];
@@ -628,9 +696,9 @@ export class PhysicsWorld {
         ball.position.set(x, ball.position.y, z);
         ball.previousPosition.copy(ball.position);
         ball.interpolatedPosition.copy(ball.position);
-        this._holeLock = exit;
-        this._holeReadyAt = this._time + PHYSICS_CONFIG.holeCooldown;
-        this.#resetStuck();
+        rec.holeLock = exit;
+        rec.holeReadyAt = this._time + PHYSICS_CONFIG.holeCooldown;
+        this.#resetStuck(rec);
         this.callbacks.onTeleport?.(this.holes[entry], this.holes[exit]);
       }
     }
@@ -638,11 +706,11 @@ export class PhysicsWorld {
     // Pista de impulso (boost): dispara la bola en la dirección de sus flechas (dir, fija por boost).
     // Se sustituye la velocidad (no se suma): el impulso es siempre igual de fuerte y nunca pasa del
     // límite de velocidad (maxBallSpeed), así que no atraviesa paredes.
-    if (this._time >= this._boostReadyAt) {
+    if (this._time >= rec.boostReadyAt) {
       for (const { pos: boost, player, dir = [0, -1] } of this.boosts) {
         if (Math.hypot(ball.position.x - boost[0], ball.position.z - boost[1]) < PHYSICS_CONFIG.boostRadius) {
           ball.velocity.set(dir[0] * PHYSICS_CONFIG.boostSpeed, 0, dir[1] * PHYSICS_CONFIG.boostSpeed);
-          this._boostReadyAt = this._time + PHYSICS_CONFIG.boostCooldown;
+          rec.boostReadyAt = this._time + PHYSICS_CONFIG.boostCooldown;
           this.callbacks.onBoost?.(player);
         }
       }
@@ -652,9 +720,9 @@ export class PhysicsWorld {
     // repetidos si la bola titubea justo en la línea central.
     if (this.layout.halves.length > 1 && Math.abs(ball.position.x) > PHYSICS_CONFIG.crossMargin) {
       const side = this.#halfAt(ball.position.x).player;
-      if (side !== this._ballSide) {
-        const from = this._ballSide;
-        this._ballSide = side;
+      if (side !== rec.ballSide) {
+        const from = rec.ballSide;
+        rec.ballSide = side;
         this.callbacks.onCross?.(side, from);
       }
     }
@@ -666,7 +734,7 @@ export class PhysicsWorld {
     if (speed > PHYSICS_CONFIG.maxBallSpeed && !inLane) ball.velocity.scale(PHYSICS_CONFIG.maxBallSpeed / speed, ball.velocity);
 
     // Bola atascada (parada en un hueco o rebotando dentro de él): se recupera.
-    this.#checkStuck(inLane);
+    this.#checkStuck(rec, inLane);
 
     // Desagüe (cae por debajo de los flippers) o bola fuera de la mesa
     const { table } = this.layout;
@@ -677,7 +745,13 @@ export class PhysicsWorld {
       const loser = this.#halfAt(ball.position.x).player;
       this._server = loser; // la siguiente bola sale hacia quien la perdió
       this.callbacks.onDrain?.(loser);
-      this.#parkBall(PHYSICS_CONFIG.spawnDelay + 0.5);
+      // Modo coreano: si hay 3 bolas, sustituye la perdida por otra en el muelle
+      // para mantener siempre 3 bolas activas. El modo normal pierde la bola.
+      if (this.gameMode === 'coreano' && this.ballCount === 3) {
+        this.#spawnReplacementBall(rec);
+      } else {
+        this.#parkBall(rec, PHYSICS_CONFIG.spawnDelay + 0.5);
+      }
     }
   }
 
@@ -688,9 +762,9 @@ export class PhysicsWorld {
    * y varía de ángulo. No se activa en el carril del lanzador (ahí espera al jugador), ni con la
    * bola sujeta en un flipper levantado, ni con una bola que solo va despacio (sale del círculo).
    */
-  #checkStuck(inLane) {
-    const p = this.ball.position;
-    const s = this._stuck;
+  #checkStuck(rec, inLane) {
+    const p = rec.body.position;
+    const s = rec.stuck;
     const cradled = p.z > 8 && this.flippers.some((f) => f.pressed && Math.hypot(p.x - f.body.position.x, p.z - f.body.position.z) < 2.8);
     if (inLane || cradled || Math.hypot(p.x - s.x, p.z - s.z) > PHYSICS_CONFIG.stuckRadius) {
       s.x = p.x;
@@ -705,7 +779,7 @@ export class PhysicsWorld {
     const half = this.#halfAt(p.x);
     const angle = Math.atan2(-2 - p.z, half.centerX - p.x) + (s.tries ? (Math.random() * 2 - 1) * 0.35 : 0);
     const speed = Math.min(PHYSICS_CONFIG.recoverSpeed + 2.5 * s.tries, PHYSICS_CONFIG.recoverSpeedMax);
-    this.ball.velocity.set(Math.cos(angle) * speed, 0, Math.sin(angle) * speed);
+    rec.body.velocity.set(Math.cos(angle) * speed, 0, Math.sin(angle) * speed);
     s.tries++;
     s.t = 0;
     s.rx = p.x;
@@ -714,18 +788,18 @@ export class PhysicsWorld {
   }
 
   /** Reinicia el detector de atascos en la posición actual de la bola. */
-  #resetStuck() {
-    const p = this.ball?.position;
-    Object.assign(this._stuck, { x: p?.x ?? 0, z: p?.z ?? 0, t: 0 });
+  #resetStuck(rec) {
+    const p = rec?.body?.position;
+    Object.assign(rec.stuck, { x: p?.x ?? 0, z: p?.z ?? 0, t: 0 });
   }
 
   /**
    * Regla de oro: los puntos son de quien juega en esa mitad. Las piezas del
    * centro (x = 0) son de quien golpeó la bola por última vez.
    */
-  #pointsOwner(bumper) {
+  #pointsOwner(bumper, rec) {
     const central = this.layout.halves.length > 1 && Math.abs(bumper.position.x) < 0.01;
-    return central && this._lastHitter !== null ? this._lastHitter : this.#halfAt(bumper.position.x).player;
+    return central && rec?.lastHitter != null ? rec.lastHitter : this.#halfAt(bumper.position.x).player;
   }
 
   /** Mesa en la que cae una coordenada x (J1 a la izquierda, J2 a la derecha; en solitario, la única). */
@@ -736,10 +810,13 @@ export class PhysicsWorld {
 
   /** Copia el estado físico a los meshes (solo lo que se mueve). */
   #syncMeshes() {
-    if (this.ballMesh && this.ball) {
-      this.ballMesh.visible = this._ballInPlay && !this.ghost;
-      this.ballMesh.position.copy(this.ball.position);
-      this.ballMesh.quaternion.copy(this.ball.quaternion);
+    for (const rec of this.balls) {
+      const mesh = rec.mesh;
+      if (!mesh) continue;
+      const body = rec.body;
+      mesh.visible = rec.inPlay && !this.ghost;
+      mesh.position.copy(body.position);
+      mesh.quaternion.copy(body.quaternion);
     }
     for (const f of this.flippers) {
       f.mesh?.position.copy(f.body.position);
@@ -757,30 +834,172 @@ export class PhysicsWorld {
   // Ciclo de vida de la bola
   // ------------------------------------------------------------------------
 
-  /** Saca la bola del mundo y programa su próximo lanzamiento. */
-  #parkBall(delay) {
-    if (this._ballInPlay) this.world.removeBody(this.ball);
-    this._ballInPlay = false;
-    this._spawnTimer = delay;
-    this._pendingKicks.length = 0;
-    this._stuck.tries = 0;
-    this.#resetStuck();
+  /** Saca una bola del mundo; si era la última, programa el próximo lanzamiento. */
+  #parkBall(rec, delay) {
+    if (rec.inPlay) this.world.removeBody(rec.body);
+    rec.inPlay = false;
+    rec.pendingKicks.length = 0;
+    rec.stuck.tries = 0;
+    this.#resetStuck(rec);
+    if (!this.#anyInPlay()) this._spawnTimer = delay;
   }
 
-  /** Coloca la bola en el punto de salida de quien saca y la deja caer por gravedad. */
+  /**
+   * Modo coreano: sustituye una bola drenada por otra nueva en el muelle para
+   * mantener siempre `ballCount` (3) bolas activas. La bola perdida se retira
+   * del mundo y se sustituye por un registro nuevo en la misma ranura (mismo
+   * mesh) en la posición de salida (`spawn`), en reposo, lista para caer; la
+   * primera bola en el muelle se lanza con el plunger como siempre.
+   * @param {object} loserRec  Bola que acaba de drenar / salirse de la mesa.
+   */
+  #spawnReplacementBall(loserRec) {
+    const { ball: ballDef } = this.layout;
+    const half = this.layout.halves[this._server] ?? this.layout.halves[0];
+    const { spawn } = half;
+    const radius = ballDef.radius;
+
+    const index = this.balls.indexOf(loserRec);
+    const mesh = loserRec.mesh;
+
+    // Retira la bola perdida del mundo.
+    if (loserRec.inPlay) this.world.removeBody(loserRec.body);
+    if (loserRec.body && loserRec.onCollide) loserRec.body.removeEventListener('collide', loserRec.onCollide);
+    loserRec.inPlay = false;
+    loserRec.pendingKicks.length = 0;
+
+    // Registro nuevo para la bola de reemplazo.
+    const rec = this.#makeBallRecord();
+    rec.mesh = mesh;
+    rec.body = new CANNON.Body({
+      mass: 1,
+      material: this.mats.ball,
+      shape: new CANNON.Sphere(radius),
+      linearDamping: 0.02,
+      angularDamping: 0.3,
+    });
+    rec.body.position.set(spawn[0], radius, spawn[1]);
+    rec.body.velocity.set(0, 0, 0);
+    rec.body.angularVelocity.set(0, 0, 0);
+    rec.body.quaternion.set(0, 0, 0, 1);
+
+    rec.inPlay = true;
+    rec.ballSide = this._server;
+    rec.lastHitter = null;
+    rec.holeLock = -1;
+    rec.holeReadyAt = 0;
+    rec.boostReadyAt = 0;
+    rec.pendingKicks.length = 0;
+    rec.flipperKick = false;
+    this.#resetStuck(rec);
+
+    rec.onCollide = (event) => {
+      const data = event.body?.userData;
+      if (data?.type === 'bumper') rec.pendingKicks.push(event.body);
+      else if (data?.type === 'flipper') {
+        rec.lastHitter = data.player;
+        if (Math.abs(event.body.angularVelocity.y) > 1) rec.flipperKick = true;
+      }
+
+      const v = rec.body?.velocity;
+      if (v) {
+        const speed = Math.hypot(v.x, v.y, v.z);
+        const strength = Math.min(1, speed / 35);
+        const kind = data?.type === 'bumper' ? 'bumper' : data?.type === 'flipper' ? 'flipper' : 'wall';
+        this.callbacks.onCollision?.(strength, kind);
+      }
+    };
+    rec.body.addEventListener('collide', rec.onCollide);
+
+    // Misma ranura en el array (mismo mesh); no aumenta el total de bolas.
+    if (index >= 0) this.balls[index] = rec;
+    else this.balls.push(rec);
+
+    this.world.addBody(rec.body);
+  }
+
+  /**
+   * Coloca la primera bola en el punto de salida de quien saca y la deja caer
+   * por gravedad. En modo coreano las bolas extra NO salen al iniciar: entran
+   * en juego a la vez al lanzar la primera (ver #serveExtraBalls).
+   */
   #launchBall() {
     const { ball: ballDef } = this.layout;
-    const { spawn } = this.layout.halves[this._server];
-    const { ball } = this;
+    const half = this.layout.halves[this._server] ?? this.layout.halves[0];
+    const { spawn } = half;
+    const radius = ballDef.radius;
+    const rec = this.balls[0];
+    const body = rec.body;
 
-    ball.position.set(spawn[0], ballDef.radius, spawn[1]);
-    ball.velocity.set(0, 0, 0); // se queda sobre el muelle hasta que el jugador dispara
-    ball.angularVelocity.set(0, 0, 0);
-    ball.quaternion.set(0, 0, 0, 1);
+    body.position.set(spawn[0], radius, spawn[1]);
+    body.velocity.set(0, 0, 0); // se queda sobre el muelle hasta que el jugador dispara
+    body.angularVelocity.set(0, 0, 0);
+    body.quaternion.set(0, 0, 0, 1);
 
-    this.world.addBody(ball);
-    this._ballInPlay = true;
-    this._ballSide = this._server;
-    this._lastHitter = null;
+    rec.inPlay = true;
+    rec.ballSide = this._server;
+    rec.lastHitter = null;
+    rec.holeLock = -1;
+    rec.holeReadyAt = 0;
+    rec.boostReadyAt = 0;
+    rec.pendingKicks.length = 0;
+    rec.flipperKick = false;
+    this.#resetStuck(rec);
+    this.world.addBody(body);
+  }
+
+  /**
+   * Modo coreano: al disparar una bola, saca las bolas restantes a la vez
+   * (`ballCount` en total) en huecos libres de la mesa, no al iniciar la partida.
+   * @param {object} launchedRec  Bola que acaba de salir del muelle.
+   * @param {object} plunger  Muelle usado.
+   */
+  #serveExtraBalls(launchedRec, plunger) {
+    if (this.ballCount <= 1) return;
+    const { ball: ballDef } = this.layout;
+    const half =
+      this.layout.halves.find((h) => h.player === plunger.player) ??
+      this.layout.halves[this._server] ??
+      this.layout.halves[0];
+    const radius = ballDef.radius;
+
+    // Huecos libres verificados por mesa (multiplicadores, impulsos).
+    const safeSpots = [...(half.padSpots ?? []), ...(half.boost ? [half.boost] : [])];
+    const fallbackX = half.centerX ?? 0;
+    const count = Math.min(this.ballCount, this.balls.length);
+    const server = launchedRec.ballSide ?? this._server;
+
+    for (let i = 1; i < count; i++) {
+      const rec = this.balls[i];
+      if (rec.inPlay) continue; // por si ya había bolas extra en juego
+      const body = rec.body;
+
+      let x;
+      let z;
+      if (safeSpots.length > 0) {
+        const spot = safeSpots[(i - 1) % safeSpots.length];
+        x = spot[0];
+        z = spot[1];
+      } else {
+        // Sin huecos listados: sale hacia el centro de la mesa en hilera.
+        x = fallbackX;
+        z = -4 + i * 1.5;
+      }
+
+      body.position.set(x, radius, z);
+      body.velocity.set(0, 0, 0);
+      body.angularVelocity.set(0, 0, 0);
+      body.quaternion.set(0, 0, 0, 1);
+
+      rec.inPlay = true;
+      rec.ballSide = server;
+      rec.lastHitter = null;
+      rec.holeLock = -1;
+      rec.holeReadyAt = 0;
+      rec.boostReadyAt = 0;
+      rec.pendingKicks.length = 0;
+      rec.flipperKick = false;
+      this.#resetStuck(rec);
+      this.world.addBody(body);
+    }
   }
 }

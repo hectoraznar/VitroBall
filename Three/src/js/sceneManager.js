@@ -385,6 +385,145 @@ export const LEVEL_LAYOUTS = Object.freeze({
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// --- Marcador sci-fi (mismo lenguaje visual que el menú: Bungee + neón + paneles oscuros) ---
+const SCREEN_PALETTE = Object.freeze({
+  cyan: '#35f0ff',
+  magenta: '#ff3df2',
+  amber: '#ffc247',
+  violet: '#8a5cff',
+  pink: '#e58cff',
+  red: '#ff4d6d',
+  ink: '#f3eeff',
+  dim: '#b2a8e0',
+  bg0: '#06041a',
+  bg1: '#0e0a2e',
+  bg2: '#1b1450',
+  panel: '#1c1558',
+  black: '#080520',
+});
+
+const SCREEN_FONT_DISPLAY = '"Bungee", "Arial Black", Impact, sans-serif';
+const SCREEN_FONT_BODY = '"Chakra Petch", "Segoe UI", system-ui, sans-serif';
+
+function roundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function fillRounded(ctx, x, y, w, h, r, fill) {
+  roundedRect(ctx, x, y, w, h, r);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+function strokeRounded(ctx, x, y, w, h, r, stroke, lineWidth = 2) {
+  roundedRect(ctx, x, y, w, h, r);
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = lineWidth;
+  ctx.stroke();
+}
+
+function drawPill(ctx, text, x, y, { accent, width = null, align = 'left', font = SCREEN_FONT_BODY, size = 18, color = accent } = {}) {
+  const padX = size * 0.85;
+  ctx.font = `600 ${Math.round(size)}px ${font}`;
+  const textWidth = ctx.measureText(text).width;
+  const w = width ?? textWidth + padX * 2;
+  const h = size * 1.55;
+  const left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+  const top = y - h / 2;
+
+  ctx.save();
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 12;
+  fillRounded(ctx, left, top, w, h, h / 2, SCREEN_PALETTE.black);
+  ctx.shadowBlur = 0;
+  strokeRounded(ctx, left, top, w, h, h / 2, accent, 1.6);
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, left + w / 2, y + 1, w - padX * 0.7);
+  ctx.restore();
+  return { left, right: left + w, width: w, height: h };
+}
+
+function drawScreenPanel(ctx, w, h, accent) {
+  ctx.save();
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 22;
+  fillRounded(ctx, 12, 12, w - 24, h - 24, h * 0.09, SCREEN_PALETTE.bg1);
+  ctx.restore();
+
+  ctx.save();
+  roundedRect(ctx, 12, 12, w - 24, h - 24, h * 0.09);
+  ctx.clip();
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, SCREEN_PALETTE.bg0);
+  bg.addColorStop(0.45, SCREEN_PALETTE.bg2);
+  bg.addColorStop(1, SCREEN_PALETTE.panel);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Brillo superior + rejilla tenue + scanlines: pantalla arcade sci-fi sin tapar los dígitos.
+  const shine = ctx.createLinearGradient(0, 0, 0, h * 0.45);
+  shine.addColorStop(0, 'rgba(255,255,255,0.16)');
+  shine.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = shine;
+  ctx.fillRect(0, 0, w, h * 0.45);
+  ctx.strokeStyle = 'rgba(53,240,255,0.055)';
+  ctx.lineWidth = 1;
+  for (let x = 32; x < w - 32; x += 48) {
+    ctx.beginPath();
+    ctx.moveTo(x, 24);
+    ctx.lineTo(x, h - 24);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  for (let y = 8; y < h; y += 8) ctx.fillRect(0, y, w, 1);
+  ctx.restore();
+
+  ctx.save();
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 18;
+  strokeRounded(ctx, 12, 12, w - 24, h - 24, h * 0.09, accent, 4);
+  ctx.restore();
+
+  // Acentos de esquina, inspirados en la marquesina neón del menú.
+  ctx.save();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 12;
+  const corner = h * 0.12;
+  const inset = 24;
+  ctx.beginPath(); ctx.moveTo(inset, inset + corner); ctx.lineTo(inset, inset); ctx.lineTo(inset + corner, inset); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(w - inset - corner, inset); ctx.lineTo(w - inset, inset); ctx.lineTo(w - inset, inset + corner); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(inset, h - inset - corner); ctx.lineTo(inset, h - inset); ctx.lineTo(inset + corner, h - inset); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(w - inset - corner, h - inset); ctx.lineTo(w - inset, h - inset); ctx.lineTo(w - inset, h - inset - corner); ctx.stroke();
+  ctx.restore();
+
+  // Rail neón inferior.
+  ctx.save();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2;
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.18, h - 28);
+  ctx.lineTo(w * 0.82, h - 28);
+  ctx.stroke();
+  ctx.restore();
+}
+
 /** Libera lo creado para un nivel. Lo marcado con userData.shared es del modelo cargado y se reutiliza. */
 function disposeObject(root) {
   root.traverse((obj) => {
@@ -1201,7 +1340,7 @@ export class SceneManager {
 
     const layout = LEVEL_LAYOUTS[machineId];
     const machine = this.#machines.get(machineId);
-    const { group, meshes, bumpers, ball, ballShadow, trail, ownedMaterials, launchers, boosts, pads, cabinet } = this.#buildLevelMeshes(layout);
+    const { group, meshes, bumpers, ball, balls, ballShadow, ballShadows, trail, ownedMaterials, launchers, boosts, pads, cabinet } = this.#buildLevelMeshes(layout);
 
     group.position.copy(machine.basePosition);
     group.scale.setScalar(0.55);
@@ -1209,7 +1348,7 @@ export class SceneManager {
     // Se ocultan la sala y las máquinas del menú: la mesa es larga y podría
     // taparse con el decorado o con la otra máquina.
     this.#setMenuVisible(false);
-    this.#level = { machineId, group, bumpers, ball, ballShadow, trail, ownedMaterials, launchers, boosts, pads, cabinet, holes: [] };
+    this.#level = { machineId, group, bumpers, ball, balls, ballShadow, ballShadows, trail, ownedMaterials, launchers, boosts, pads, cabinet, holes: [] };
 
     await new Promise((resolve) => {
       gsap.to(group.scale, { x: 1, y: 1, z: 1, duration: 0.7, ease: 'back.out(1.5)', onComplete: resolve });
@@ -1402,6 +1541,14 @@ export class SceneManager {
       });
       return { canvas, texture, player: i, text: '', stretch };
     });
+
+    // Si Bungee/Chakra Petch terminan de cargar después del primer frame, rehacer el canvas.
+    document.fonts?.ready
+      ?.then(() => {
+        for (const screen of screens) screen.text = '';
+      })
+      .catch(() => {});
+
     return { buttons, leds, screens };
   }
 
@@ -1447,39 +1594,93 @@ export class SceneManager {
       const text = [scores[i] ?? 0, multText, vitroText, active === i].join('|');
       if (text === screen.text) continue;
       screen.text = text;
-      // Diseño limpio: fondo casi negro, número grande sin halo y una línea de estado en "píldoras".
+      // Marcador sci-fi: panel neón estilo menú, tipografía Bungee/Chakra Petch,
+      // píldoras de estado, brillo, scanlines y acentos de esquina.
       const ctx = screen.canvas.getContext('2d');
       const { width: w } = screen.canvas;
       const h = screen.canvas.height / screen.stretch; // alto "virtual": se estira al dibujar
-      const accent = versus ? (i === 0 ? '#8f9bff' : '#ff7a92') : '#b6aaff';
+      const accent = versus ? (i === 0 ? SCREEN_PALETTE.cyan : SCREEN_PALETTE.magenta) : SCREEN_PALETTE.cyan;
       ctx.setTransform(1, 0, 0, screen.stretch, 0, 0);
-      ctx.fillStyle = '#07081a';
-      ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = 5;
-      ctx.strokeRect(10, 6, w - 20, h - 12);
+      drawScreenPanel(ctx, w, h, accent);
+
       const line = [multText, vitroText].filter(Boolean);
-      // Izquierda: quién es y su estado. Derecha: los puntos, grandes y sin halo.
+      const label = versus ? `J${i + 1}` : 'PTS';
+      const scoreText = (scores[i] ?? 0).toLocaleString('es-ES');
+
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
-      ctx.fillStyle = accent;
-      ctx.font = `700 ${Math.round(h * 0.2)}px "Segoe UI", system-ui, sans-serif`;
-      const label = versus ? `J${i + 1}` : 'PTS';
-      ctx.fillText(label, 40, h * (line.length ? 0.3 : 0.5));
-      if (versus && active === i) {
-        ctx.beginPath();
-        ctx.arc(52 + ctx.measureText(label).width, h * (line.length ? 0.3 : 0.5), h * 0.045, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.font = `700 ${Math.round(h * 0.15)}px "Segoe UI", system-ui, sans-serif`;
-      line.forEach((t, k) => {
-        ctx.fillStyle = t.startsWith('x') ? (m.factor > 1 ? '#ffc247' : '#ff7a92') : t.startsWith('TILT') ? '#ff7a92' : '#6ff2cf';
-        ctx.fillText(t, 40, h * (0.6 + k * 0.22), w * 0.48);
+
+      // Cabecera izquierda en píldora, como las etiquetas del menú.
+      const headerY = h * (line.length ? 0.29 : 0.5);
+      const headerPill = drawPill(ctx, label, 48, headerY, {
+        accent,
+        size: Math.round(h * 0.16),
+        font: SCREEN_FONT_DISPLAY,
+        color: accent,
       });
+      if (versus && active === i) {
+        ctx.save();
+        ctx.fillStyle = accent;
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(headerPill.right + h * 0.055, headerY, h * 0.045, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Estados (multiplicador, VITRO...) como chips futuristas.
+      line.forEach((t, k) => {
+        const isMult = t.startsWith('x');
+        const isBad = t.startsWith('TILT') || (isMult && !(m.factor > 1));
+        const statusAccent = isBad ? SCREEN_PALETTE.red : isMult ? SCREEN_PALETTE.amber : SCREEN_PALETTE.cyan;
+        drawPill(ctx, t, 48, h * (0.61 + k * 0.22), {
+          accent: statusAccent,
+          color: statusAccent,
+          size: Math.round(h * 0.13),
+          width: w * 0.46,
+        });
+      });
+
+      // Puntuación grande, alineada a la derecha, con halo neón y relleno metálico/futurista.
+      const scoreSize = Math.round(h * 0.58);
+      ctx.font = `400 ${scoreSize}px ${SCREEN_FONT_DISPLAY}`;
+      const scoreX = w - 48;
+      const scoreY = h * 0.52;
+      const maxScoreWidth = w * (line.length ? 0.55 : 0.72);
+      ctx.save();
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#f4f6ff';
-      ctx.font = `800 ${Math.round(h * 0.62)}px "Segoe UI", system-ui, sans-serif`;
-      ctx.fillText((scores[i] ?? 0).toLocaleString('es-ES'), w - 40, h * 0.54, line.length ? w * 0.46 : w * 0.7);
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 40; // más brillo
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.4; // un poco más opaco
+      ctx.fillText(scoreText, scoreX + 2, scoreY + 2, maxScoreWidth); // eco de glow más marcado
+      ctx.restore();
+
+      ctx.save();
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.font = `400 ${scoreSize}px ${SCREEN_FONT_DISPLAY}`;
+      const scoreGradient = ctx.createLinearGradient(scoreX - maxScoreWidth, scoreY - scoreSize / 2, scoreX, scoreY + scoreSize / 2);
+      scoreGradient.addColorStop(0, SCREEN_PALETTE.ink);
+      scoreGradient.addColorStop(0.55, '#ffffff');
+      scoreGradient.addColorStop(1, accent);
+      ctx.fillStyle = scoreGradient;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 30; // más brillo
+      ctx.fillText(scoreText, scoreX, scoreY, maxScoreWidth);
+      ctx.restore();
+
+      // Etiqueta pequeña sobre los dígitos para reforzar el aspecto sci-fi.
+      ctx.save();
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = SCREEN_PALETTE.dim;
+      ctx.font = `600 ${Math.max(10, Math.round(h * 0.095))}px ${SCREEN_FONT_BODY}`;
+      ctx.fillText(versus ? 'POINTS' : 'SCORE', scoreX, h * 0.12, maxScoreWidth * 0.45);
+      ctx.restore();
+
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       screen.texture.needsUpdate = true;
     }
@@ -1923,18 +2124,28 @@ export class SceneManager {
       flipperMeshes[def.id] = flipper;
     }
 
-    // --- Bola --------------------------------------------------------------
+    // --- Bola(s) ------------------------------------------------------------
     // Bola de acero como las de verdad: metálica, refleja el entorno y no "brilla" por sí sola.
-    const ball = new THREE.Mesh(
-      new THREE.SphereGeometry(layout.ball.radius, 40, 28),
-      new THREE.MeshStandardMaterial({ color: 0xf2f4ff, metalness: 1, roughness: 0.14, envMap: this.#textures().env, envMapIntensity: 1.3, emissive: PALETTE.amber, emissiveIntensity: 0.06 })
-    );
-    ball.visible = false; // physics.js la muestra cuando la lanza
-    ball.add(new THREE.PointLight(PALETTE.amber, 8, 7, 2)); // reflejo suave de la bola en la mesa
-    group.add(ball);
-    const ballShadow = this.#blobShadow(layout.ball.radius * 3, 0.6); // sombra de contacto (sigue a la bola)
-    ballShadow.visible = false;
-    group.add(ballShadow);
+    // Se crea el máximo (modo coreano: 3 a la vez); physics.js muestra las que haya en juego.
+    const MAX_BALLS = 3;
+    const balls = [];
+    const ballShadows = [];
+    for (let i = 0; i < MAX_BALLS; i++) {
+      const ball = new THREE.Mesh(
+        new THREE.SphereGeometry(layout.ball.radius, 40, 28),
+        new THREE.MeshStandardMaterial({ color: 0xf2f4ff, metalness: 1, roughness: 0.14, envMap: this.#textures().env, envMapIntensity: 1.3, emissive: PALETTE.amber, emissiveIntensity: 0.06 })
+      );
+      ball.visible = false; // physics.js la muestra cuando la lanza
+      ball.add(new THREE.PointLight(PALETTE.amber, 8, 7, 2)); // reflejo suave de la bola en la mesa
+      group.add(ball);
+      balls.push(ball);
+      const ballShadow = this.#blobShadow(layout.ball.radius * 3, 0.6); // sombra de contacto (sigue a la bola)
+      ballShadow.visible = false;
+      group.add(ballShadow);
+      ballShadows.push(ballShadow);
+    }
+    const ball = balls[0];
+    const ballShadow = ballShadows[0];
 
     // Rastro de la habilidad Ninja: últimas posiciones de la bola invisible.
     const TRAIL_POINTS = 60;
@@ -2003,7 +2214,7 @@ export class SceneManager {
       group.add(tableLight);
     }
 
-    return { group, meshes: { ball, flippers: flipperMeshes, plungers: plungerMeshes, movers }, bumpers, ball, ballShadow, trail, ownedMaterials, launchers, boosts, pads, cabinet };
+    return { group, meshes: { ball, balls, flippers: flipperMeshes, plungers: plungerMeshes, movers }, bumpers, ball, balls, ballShadow, ballShadows, trail, ownedMaterials, launchers, boosts, pads, cabinet };
   }
 
   /** Textura de la mesa dibujada en un canvas: estrellas, rejilla y órbitas. */
@@ -2146,9 +2357,13 @@ export class SceneManager {
         pad.visible = life > 0.3 || Math.sin(elapsed * (14 + (0.3 - life) * 60)) > -0.2;
       }
 
-      const { ballShadow } = this.#level;
-      ballShadow.visible = ball.visible;
-      ballShadow.position.set(ball.position.x, 0.015, ball.position.z);
+      const { balls, ballShadows } = this.#level;
+      for (let i = 0; i < (ballShadows?.length ?? 0); i++) {
+        const mesh = balls[i];
+        const shadow = ballShadows[i];
+        shadow.visible = Boolean(mesh?.visible);
+        if (mesh) shadow.position.set(mesh.position.x, 0.015, mesh.position.z);
+      }
 
       for (const hole of this.#level.holes) {
         hole.pulse = Math.max(0, hole.pulse - dt * 2.5);
