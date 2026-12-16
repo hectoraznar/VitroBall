@@ -820,6 +820,61 @@ kbd {
   pointer-events: auto;
 }
 
+/* Botón música (arriba a la derecha, siempre visible) */
+.music-btn {
+  position: absolute;
+  top: max(0.8rem, env(safe-area-inset-top));
+  right: max(0.8rem, env(safe-area-inset-right));
+  z-index: 30;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.9rem;
+  border: 2px solid color-mix(in srgb, var(--neon-cyan) 55%, transparent);
+  border-radius: 999px;
+  background: rgba(8, 5, 32, 0.72);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: clamp(0.78rem, 2vw, 0.95rem);
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--neon-cyan) 25%, transparent);
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s, opacity 0.2s;
+}
+
+.music-btn:hover {
+  border-color: var(--neon-cyan);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--neon-cyan) 45%, transparent);
+}
+
+.music-btn.is-off {
+  border-color: rgba(243, 238, 255, 0.28);
+  color: var(--ink-dim);
+  box-shadow: none;
+  background: rgba(8, 5, 32, 0.55);
+}
+
+.music-btn__icon {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+/* Botón oculto que se pulsa una sola vez al cargar para intentar desbloquear la música. */
+.audio-autoclick {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
 /* Selector de modo en Cómo jugar */
 .mode-tabs {
   display: flex;
@@ -1239,10 +1294,12 @@ kbd {
 
 .hud__exit {
   position: absolute;
-  top: max(1rem, env(safe-area-inset-top));
-  right: 1rem;
+  /* Debajo del botón de música (arriba a la derecha) para no solaparse. */
+  top: calc(max(0.8rem, env(safe-area-inset-top)) + 3.1rem);
+  right: max(0.8rem, env(safe-area-inset-right));
   padding: 0.55rem 1.1rem;
   font-size: 0.95rem;
+  z-index: 21;
 }
 
 .hud__hint {

@@ -126,7 +126,8 @@ export class UIManager {
     this.menuLayer = this.#buildMenu();
     this.pageLayer = this.#buildPage();
     this.hudLayer = this.#buildHud();
-    root.append(this.menuLayer, this.pageLayer, this.hudLayer);
+    this.musicButton = this.#buildMusicButton();
+    root.append(this.menuLayer, this.pageLayer, this.hudLayer, this.musicButton);
 
     window.addEventListener('resize', () => {
       if (!this.pageLayer.hidden) this.#updateScrollHint();
@@ -395,7 +396,7 @@ export class UIManager {
     const layer = this.#createLayer('hud');
     layer.innerHTML = `
       <div class="hud__scores" aria-live="off"></div>
-      <button type="button" class="btn hud__exit">Salir</button>
+      <button type="button" class="btn hud__exit" title="Volver al menú">← Menú</button>
       <p class="hud__hint"></p>
       <div class="hud__over" role="dialog" aria-labelledby="hud-over-title" hidden>
         <h2 class="hud__over-title" id="hud-over-title"></h2>
@@ -578,6 +579,32 @@ export class UIManager {
     layer.className = `layer layer--${name}`;
     layer.hidden = true;
     return layer;
+  }
+
+  #buildMusicButton() {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'music-btn';
+    button.setAttribute('aria-pressed', 'true');
+    button.title = 'Desactivar música';
+    button.innerHTML = `<span class="music-btn__icon" aria-hidden="true">♪</span><span class="music-btn__label">Música</span>`;
+    button.addEventListener('click', () => {
+      const enabled = this.callbacks.onToggleMusic?.();
+      this.setMusicEnabled(Boolean(enabled));
+    });
+    return button;
+  }
+
+  /** Actualiza el estado visual del botón de música. */
+  setMusicEnabled(enabled) {
+    if (!this.musicButton) return;
+    this.musicButton.setAttribute('aria-pressed', String(Boolean(enabled)));
+    this.musicButton.classList.toggle('is-off', !enabled);
+    this.musicButton.title = enabled ? 'Desactivar música' : 'Activar música';
+    const icon = this.musicButton.querySelector('.music-btn__icon');
+    const label = this.musicButton.querySelector('.music-btn__label');
+    if (icon) icon.textContent = enabled ? '♪' : '🔇';
+    if (label) label.textContent = enabled ? 'Música' : 'Sin música';
   }
 
   #show(layer) {

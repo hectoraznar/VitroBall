@@ -53,6 +53,66 @@ renderer.toneMappingExposure = 1.0;
 const sceneManager = new SceneManager({ aspect: window.innerWidth / window.innerHeight });
 const audio = new AudioManager();
 
+// Música desde el primer instante posible. Los navegadores bloquean el audio
+// hasta que hay un gesto real del usuario, así que:
+//   1) se intenta arrancar ya al cargar,
+//   2) se reintenta en cuanto ocurre CUALQUIER gesto (clic, tecla, rueda, touch…),
+//   3) y se reintenta al volver a la pestaña.
+// En cuanto uno de esos intentos desbloquea el AudioContext, la música sigue sola
+// sin que el jugador tenga que hacer nada especial.
+const startAudioOnce = () => {
+  try { audio.unlock(); } catch {}
+  if (audio.isMusicEnabled()) {
+    try { audio.startMusic(); } catch {}
+  }
+};
+startAudioOnce();
+
+const GESTURES = ['pointerdown', 'pointerup', 'click', 'keydown', 'touchstart', 'touchend', 'wheel'];
+const removeGestureUnlock = () => {
+  for (const type of GESTURES) window.removeEventListener(type, startAudioOnce, true);
+  document.removeEventListener('visibilitychange', onVisible);
+};
+const onVisible = () => {
+  if (document.visibilityState === 'visible') startAudioOnce();
+};
+for (const type of GESTURES) window.addEventListener(type, startAudioOnce, true);
+document.addEventListener('visibilitychange', onVisible);
+// Refuerzos tras el load (algunos navegadores permiten resume tras el primer tick).
+setTimeout(startAudioOnce, 300);
+setTimeout(startAudioOnce, 1000);
+// Si ya suena la música, dejamos de escuchar gestos (no hace falta más).
+const audioPoll = setInterval(() => {
+  if (audio.ready && audio.isMusicEnabled()) {
+    removeGestureUnlock();
+    clearInterval(audioPoll);
+  }
+}, 250);
+
+// --- Auto-click único al cargar (petición explícita) -------------------------
+// Se crea un botón oculto y se "pulsa" una sola vez al cargar. Los navegadores
+// pueden ignorar clics sintéticos para autoplay; si lo permiten, la música
+// arranca aquí; si no, los listeners de gestos reales de arriba la arrancarán.
+const audioAutoBtn = document.createElement('button');
+audioAutoBtn.type = 'button';
+audioAutoBtn.className = 'audio-autoclick';
+audioAutoBtn.tabIndex = -1;
+audioAutoBtn.setAttribute('aria-hidden', 'true');
+audioAutoBtn.addEventListener('click', startAudioOnce);
+(document.body || document.documentElement).appendChild(audioAutoBtn);
+const fireAutoClick = () => {
+  try { audioAutoBtn.click(); } catch {}
+  try {
+    // Además, un pointerdown sintético por si el navegador lo tiene en cuenta.
+    window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse' }));
+  } catch {}
+};
+setTimeout(fireAutoClick, 0);
+setTimeout(fireAutoClick, 600);
+if (document.readyState !== 'complete') {
+  window.addEventListener('load', () => setTimeout(fireAutoClick, 0), { once: true });
+}
+
 let composer = null;
 if (USE_BLOOM) {
   // Con post-procesado se pierde el antialiasing del canvas. Antes se usaba MSAA x4 en el render
@@ -459,8 +519,10 @@ const physics = new PhysicsWorld({
     if (session.mode === 'versus') session.scores[1 - player] += RULES.drainBonus;
 
     if (session.gameMode === 'coreano') {
-      // No se pierde vida: la bola perdida se repone para mantener 3 bolas activas.
+      // Pierde una vida, pero la bola se repone arriba (sin lanzar) y siguen 3 en juego.
+      session.balls[player] -= 1;
       refreshHud();
+      if (session.balls[player] === 0) endGame(player);
       return;
     }
 
@@ -486,7 +548,9 @@ const ui = new UIManager(document.getElementById('ui-root'), {
   onRestart: () => {
     if (fsm.is(GameState.GAMEPLAY)) startGame();
   },
+  onToggleMusic: () => audio.toggleMusic(),
 });
+ui.setMusicEnabled(audio.isMusicEnabled());
 
 /**
  * El menú solo acepta clics cuando ya terminó su animación de entrada; así no

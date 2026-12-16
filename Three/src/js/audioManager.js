@@ -23,6 +23,7 @@ export class AudioManager {
     this.musicGain = null;
     this.sfxGain = null;
     this.enabled = true;
+    this.musicEnabled = this.#loadMusicPref(); // preferencia del usuario (botón música)
     this._musicOn = false;
     this._musicTimer = null;
     this._step = 0;
@@ -50,10 +51,16 @@ export class AudioManager {
       this.musicGain.connect(this.master);
 
       this._noiseBuffer = this.#makeNoiseBuffer();
+
+      // Si el contexto pasa a "running" en cualquier momento (p. ej. al desbloquearlo
+      // el navegador tras un gesto), arranca la música automáticamente.
+      this.ctx.onstatechange = () => {
+        if (this.ctx?.state === 'running' && this.musicEnabled && !this._musicOn) this.startMusic();
+      };
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().then(() => { if (!this._musicOn) this.startMusic(); }).catch(() => {});
-    } else if (!this._musicOn) {
+      this.ctx.resume().then(() => { if (this.musicEnabled && !this._musicOn) this.startMusic(); }).catch(() => {});
+    } else if (this.musicEnabled && !this._musicOn) {
       this.startMusic();
     }
   }
@@ -67,6 +74,7 @@ export class AudioManager {
   // --------------------------------------------------------------------------
 
   startMusic() {
+    if (!this.musicEnabled) return;
     if (!this.ctx) this.unlock();
     if (!this.ready || this._musicOn) return;
     this._musicOn = true;
@@ -107,6 +115,28 @@ export class AudioManager {
       clearInterval(this._musicTimer);
       this._musicTimer = null;
     }
+  }
+
+  /** Activa/desactiva la música. Devuelve el estado final (true = sonando). */
+  toggleMusic() {
+    this.musicEnabled = !this.musicEnabled;
+    try { localStorage.setItem('vitroball-music', this.musicEnabled ? 'on' : 'off'); } catch {}
+    if (this.musicEnabled) this.startMusic();
+    else this.stopMusic();
+    return this.musicEnabled;
+  }
+
+  isMusicEnabled() {
+    return this.musicEnabled;
+  }
+
+  #loadMusicPref() {
+    try {
+      const v = localStorage.getItem('vitroball-music');
+      if (v === 'off') return false;
+      if (v === 'on') return true;
+    } catch {}
+    return true; // por defecto: música activada
   }
 
   // --------------------------------------------------------------------------

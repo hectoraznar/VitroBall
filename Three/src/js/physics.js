@@ -745,9 +745,10 @@ export class PhysicsWorld {
       const loser = this.#halfAt(ball.position.x).player;
       this._server = loser; // la siguiente bola sale hacia quien la perdió
       this.callbacks.onDrain?.(loser);
-      // Modo coreano: si hay 3 bolas, sustituye la perdida por otra en el muelle
-      // para mantener siempre 3 bolas activas. El modo normal pierde la bola.
-      if (this.gameMode === 'coreano' && this.ballCount === 3) {
+      // Modo coreano: si hay 3 bolas y la partida sigue, sustituye la perdida
+      // por otra que aparece arriba para mantener siempre 3 bolas activas.
+      // El modo normal (o fin de partida) pierde la bola.
+      if (this.gameMode === 'coreano' && this.ballCount === 3 && this._serving) {
         this.#spawnReplacementBall(rec);
       } else {
         this.#parkBall(rec, PHYSICS_CONFIG.spawnDelay + 0.5);
@@ -845,17 +846,15 @@ export class PhysicsWorld {
   }
 
   /**
-   * Modo coreano: sustituye una bola drenada por otra nueva en el muelle para
-   * mantener siempre `ballCount` (3) bolas activas. La bola perdida se retira
-   * del mundo y se sustituye por un registro nuevo en la misma ranura (mismo
-   * mesh) en la posición de salida (`spawn`), en reposo, lista para caer; la
-   * primera bola en el muelle se lanza con el plunger como siempre.
+   * Modo coreano: sustituye una bola drenada por otra nueva que aparece desde
+   * arriba de la mesa (sin usar el muelle) para mantener siempre `ballCount` (3)
+   * bolas activas. La bola perdida se retira y reaparece arriba; cae por
+   * gravedad y el jugador sigue con 3 bolas a la vez (no hay que lanzarla).
    * @param {object} loserRec  Bola que acaba de drenar / salirse de la mesa.
    */
   #spawnReplacementBall(loserRec) {
-    const { ball: ballDef } = this.layout;
+    const { ball: ballDef, table } = this.layout;
     const half = this.layout.halves[this._server] ?? this.layout.halves[0];
-    const { spawn } = half;
     const radius = ballDef.radius;
 
     const index = this.balls.indexOf(loserRec);
@@ -867,6 +866,14 @@ export class PhysicsWorld {
     loserRec.inPlay = false;
     loserRec.pendingKicks.length = 0;
 
+    // Posición de reaparición: arriba del todo de la mesa del jugador.
+    const topZ = -table.length / 2 + 1.8;
+    const centerX = half.centerX ?? 0;
+    // Pequeña dispersión horizontal para no caer siempre en el mismo punto.
+    const spread = Math.max(1.2, (Math.abs((half.lane?.[0] ?? centerX) - centerX)) * 0.4);
+    const x = centerX + (Math.random() * 2 - 1) * spread;
+    const z = topZ + (Math.random() * 0.6);
+
     // Registro nuevo para la bola de reemplazo.
     const rec = this.#makeBallRecord();
     rec.mesh = mesh;
@@ -877,7 +884,7 @@ export class PhysicsWorld {
       linearDamping: 0.02,
       angularDamping: 0.3,
     });
-    rec.body.position.set(spawn[0], radius, spawn[1]);
+    rec.body.position.set(x, radius, z);
     rec.body.velocity.set(0, 0, 0);
     rec.body.angularVelocity.set(0, 0, 0);
     rec.body.quaternion.set(0, 0, 0, 1);
