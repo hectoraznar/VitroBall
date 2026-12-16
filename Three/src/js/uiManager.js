@@ -36,29 +36,37 @@ const PAGES = {
       </div>
 
       <section class="mode-panel" data-mode-panel="solo" role="tabpanel" aria-label="Solitario">
-        <p>Una mesa, una bola y tú. Cada bola empieza en el carril de la izquierda, sobre el muelle: tensa el muelle, suéltalo para lanzarla y mantenla en juego con los flippers.</p>
-        <ul class="rules">
+        <div class="mode-panel__cols">
+          <div class="mode-panel__main">
+            <p>Una mesa, una bola y tú. Cada bola empieza en el carril de la izquierda, sobre el muelle: tensa el muelle, suéltalo para lanzarla y mantenla en juego con los flippers.</p>
+            <ul class="rules">
           <li>Tienes <strong>3 bolas</strong>.</li>
           <li>Cuanto más tiempo tenses el muelle, más fuerte sale la bola. Si se queda corta, vuelve al muelle y puedes lanzarla otra vez.</li>
           <li>Planetas, lunas y rombo dan <strong>100–150</strong> puntos al golpearlos; cada estrella por la que pasa la bola da <strong>50</strong>.</li>
-          <li>Si la bola cae por el desagüe, entre los flippers, pierdes esa bola y sale la siguiente.</li>
-          <li>Si la bola se queda parada, la mesa la sacude sola.</li>
-          <li>La partida acaba cuando te quedas sin bolas.</li>
-        </ul>
-        <dl class="controls">
-          <div><dt><kbd>←</kbd> <kbd>A</kbd></dt><dd>Flipper izquierdo</dd></div>
-          <div><dt><kbd>→</kbd> <kbd>D</kbd></dt><dd>Flipper derecho</dd></div>
-          <div><dt><kbd>W</kbd> <kbd>↑</kbd> <kbd>Espacio</kbd></dt><dd>Mantén para tensar el muelle, suelta para lanzar</dd></div>
+            <li>Si la bola cae por el desagüe, entre los flippers, pierdes esa bola y sale la siguiente.</li>
+            <li>Si la bola se queda parada, la mesa la sacude sola.</li>
+            <li>La partida acaba cuando te quedas sin bolas.</li>
+            </ul>
+        </div>
+<div class="mode-panel__side">
+<dl class="controls">
+            <div><dt><kbd>←</kbd> <kbd>A</kbd></dt><dd>Flipper izquierdo</dd></div>
+            <div><dt><kbd>→</kbd> <kbd>D</kbd></dt><dd>Flipper derecho</dd></div>
+            <div><dt><kbd>W</kbd> <kbd>↑</kbd> <kbd>Espacio</kbd></dt><dd>Mantén para tensar el muelle, suelta para lanzar</dd></div>
           <div><dt>Pantalla táctil</dt><dd>Toca el carril para el muelle, o la mitad izquierda / derecha de la mesa para los flippers</dd></div>
           <div><dt><kbd>Esc</kbd></dt><dd>Salir de la partida y volver al menú</dd></div>
-        </dl>
-        <button type="button" class="btn btn--play" data-play="machine1">Jugar en solitario</button>
-      </section>
+            </dl>
+<button type="button" class="btn btn--play" data-play="machine1">Jugar en solitario</button>
+</div>
+</div>
+            </section>
 
-      <section class="mode-panel" data-mode-panel="versus" role="tabpanel" aria-label="Multijugador" hidden>
-        <p>Dos mesas lado a lado que comparten la zona de arriba. Si la bola pasa por arriba al otro lado, cae en la mesa de tu rival. Defiende tu mitad y cuélasela al otro.</p>
-        <ul class="rules">
-          <li>El <strong class="p1">Jugador 1</strong> juega en la mesa de la izquierda (azul) y el <strong class="p2">Jugador 2</strong> en la de la derecha (roja). Se juega a la vez, en el mismo teclado.</li>
+            <section class="mode-panel" data-mode-panel="versus" role="tabpanel" aria-label="Multijugador" hidden>
+          <div class="mode-panel__cols">
+          <div class="mode-panel__main">
+            <p>Dos mesas lado a lado que comparten la zona de arriba. Si la bola pasa por arriba al otro lado, cae en la mesa de tu rival. Defiende tu mitad y cuélasela al otro.</p>
+            <ul class="rules">
+        <li>El <strong class="p1">Jugador 1</strong> juega en la mesa de la izquierda (azul) y el <strong class="p2">Jugador 2</strong> en la de la derecha (roja). Se juega a la vez, en el mismo teclado.</li>
           <li>Cada uno lanza sus bolas con el muelle de su carril exterior: mantén para tensar, suelta para lanzar.</li>
           <li>Cada jugador tiene <strong>3 bolas</strong>.</li>
           <li>Regla de oro: los puntos de una mitad son de quien juega en ella. Las piezas del centro puntúan para quien golpeó la bola por última vez.</li>
@@ -66,27 +74,31 @@ const PAGES = {
           <li>Si la bola cae por tu desagüe, pierdes una bola y tu rival gana <strong>+500</strong>. La siguiente bola sale de tu muelle.</li>
           <li>Si te quedas sin bolas y tu rival aún tiene alguna, <strong>gana él al instante</strong>.</li>
         </ul>
-        <dl class="controls">
-          <div><dt><span class="p1">J1</span> <kbd>A</kbd> <kbd>D</kbd></dt><dd>Flipper izquierdo / derecho</dd></div>
-          <div><dt><span class="p1">J1</span> <kbd>W</kbd> <kbd>S</kbd></dt><dd>Muelle (mantén y suelta) / habilidad VITRO</dd></div>
-          <div><dt><span class="p2">J2</span> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Flipper izquierdo / derecho</dd></div>
-          <div><dt><span class="p2">J2</span> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Muelle (mantén y suelta) / habilidad VITRO</dd></div>
-          <div><dt>Pantalla táctil</dt><dd>Cada jugador toca su mesa: el carril para el muelle, o el lado del flipper que quiere mover</dd></div>
-          <div><dt><kbd>Esc</kbd></dt><dd>Salir de la partida y volver al menú</dd></div>
-        </dl>
-        ${VITRO_HELP}
-        <button type="button" class="btn btn--play" data-play="machine2">Jugar multijugador</button>
-      </section>
-    `,
-  },
-  HISTORY: {
-    title: 'Historia',
-    html: `
-      <p>La estación Vitro-9 flota en el borde de una nebulosa que nadie ha cartografiado. Sus tripulantes la construyeron para investigar el vidrio de origen estelar; con el tiempo, también para pasar las noches largas.</p>
-      <p>Durante un turno de mantenimiento, un técnico dejó rodar una esfera de vidrio sobre un panel inclinado. El panel la devolvió con una fuerza imposible. Desde entonces, cada mesa de Vitro-9 es una máquina que juega contigo.</p>
-      <p>Hoy hay dos activas: Nebulosa, para quien viene solo, y Púlsar, para dos jugadores.</p>
-    `,
-  },
+                ${VITRO_HELP}
+</div>
+<div class="mode-panel__side">
+<dl class="controls">
+            <div><dt><span class="p1">J1</span> <kbd>A</kbd> <kbd>D</kbd></dt><dd>Flipper izquierdo / derecho</dd></div>
+            <div><dt><span class="p1">J1</span> <kbd>W</kbd> <kbd>S</kbd></dt><dd>Muelle (mantén y suelta) / habilidad VITRO</dd></div>
+            <div><dt><span class="p2">J2</span> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Flipper izquierdo / derecho</dd></div>
+            <div><dt><span class="p2">J2</span> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Muelle (mantén y suelta) / habilidad VITRO</dd></div>
+            <div><dt>Pantalla táctil</dt><dd>Cada jugador toca su mesa: el carril para el muelle, o el lado del flipper que quiere mover</dd></div>
+            <div><dt><kbd>Esc</kbd></dt><dd>Salir de la partida y volver al menú</dd></div>
+            </dl>
+<button type="button" class="btn btn--play" data-play="machine2">Jugar multijugador</button>
+</div>
+</div>
+            </section>
+          `,
+          },
+            HISTORY: {
+            title: 'Historia',
+            html: `
+            <p>La estación Vitro-9 flota en el borde de una nebulosa que nadie ha cartografiado. Sus tripulantes la construyeron para investigar el vidrio de origen estelar; con el tiempo, también para pasar las noches largas.</p>
+            <p>Durante un turno de mantenimiento, un técnico dejó rodar una esfera de vidrio sobre un panel inclinado. El panel la devolvió con una fuerza imposible. Desde entonces, cada mesa de Vitro-9 es una máquina que juega contigo.</p>
+            <p>Hoy hay dos activas: Nebulosa, para quien viene solo, y Púlsar, para dos jugadores.</p>
+          `,
+        },
 };
 
 export class UIManager {
@@ -113,6 +125,10 @@ export class UIManager {
     this.pageLayer = this.#buildPage();
     this.hudLayer = this.#buildHud();
     root.append(this.menuLayer, this.pageLayer, this.hudLayer);
+
+    window.addEventListener('resize', () => {
+      if (!this.pageLayer.hidden) this.#updateScrollHint();
+    });
   }
 
   // ------------------------------------------------------------------------
@@ -264,10 +280,22 @@ export class UIManager {
     layer.setAttribute('role', 'dialog');
     layer.setAttribute('aria-modal', 'true');
     layer.innerHTML = `
-      <article class="page__panel">
-        <h2 class="page__title"></h2>
-        <div class="page__body"></div>
-        <button type="button" class="btn page__back">Volver al Menú</button>
+      <article class="page__panel page__screen">
+        <div class="page__screen-bar">
+          <span class="page__screen-dot"></span>
+          <span class="page__screen-name">VITRO-9 // TERMINAL</span>
+          <span class="page__screen-status">ONLINE</span>
+        </div>
+        <div class="page__screen-body">
+          <div class="page__screen-glare" aria-hidden="true"></div>
+          <div class="page__screen-scanlines" aria-hidden="true"></div>
+          <h2 class="page__title"></h2>
+          <div class="page__body"></div>
+        </div>
+        <div class="page__screen-footer">
+          <button type="button" class="btn page__back">Volver al menú</button>
+          <span class="page__screen-scrollhint" aria-hidden="true">Desliza ↓</span>
+        </div>
       </article>
     `;
     layer.querySelector('.page__back').addEventListener('click', () => this.callbacks.onBackToMenu());
@@ -279,6 +307,9 @@ export class UIManager {
       const play = event.target.closest('[data-play]');
       if (play) this.callbacks.onPlayMachine(play.dataset.play);
     });
+    layer.querySelector('.page__screen-body').addEventListener('scroll', () => this.#updateScrollHint(), {
+      passive: true,
+    });
     return layer;
   }
 
@@ -288,8 +319,13 @@ export class UIManager {
     this.pageLayer.querySelector('.page__body').innerHTML = page.html;
     this.pageLayer.setAttribute('aria-label', page.title);
     this.#selectMode('solo');
+
+    const body = this.pageLayer.querySelector('.page__screen-body');
+    body.scrollTop = 0;
+
     this.#show(this.pageLayer);
     this.pageLayer.querySelector('.page__back').focus({ preventScroll: true });
+    requestAnimationFrame(() => this.#updateScrollHint());
   }
 
   /** Muestra el panel de un modo en la página Cómo jugar (no hace nada en otras páginas). */
@@ -300,6 +336,22 @@ export class UIManager {
     this.pageLayer.querySelectorAll('[data-mode-panel]').forEach((panel) => {
       panel.hidden = panel.dataset.modePanel !== mode;
     });
+
+    const body = this.pageLayer.querySelector('.page__screen-body');
+    if (body) body.scrollTop = 0;
+    requestAnimationFrame(() => this.#updateScrollHint());
+  }
+
+  /** Muestra u oculta el aviso de "desliza" según si el contenido desborda la pantalla. */
+  #updateScrollHint() {
+    const screen = this.pageLayer.querySelector('.page__screen');
+    const body = this.pageLayer.querySelector('.page__screen-body');
+    if (!screen || !body) return;
+
+    const scrollable = body.scrollHeight > body.clientHeight + 2;
+    const atBottom = body.scrollTop + body.clientHeight >= body.scrollHeight - 2;
+    screen.classList.toggle('is-scrollable', scrollable);
+    screen.classList.toggle('is-scrolled-end', !scrollable || atBottom);
   }
 
   hidePage() {

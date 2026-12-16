@@ -406,8 +406,9 @@ export class SceneManager {
   #machines = new Map(); // id -> { id, group, mesh, material, glow, basePosition, labelY, hover, hoverTarget }
   #pickables = [];
   #level = null; // { machineId, group, bumpers: Map<id, { material, ring, flash }> }
-  #mode = 'menu'; // 'menu' | 'flying' | 'game'  (decide cómo reaccionar al resize)
+  #mode = 'menu'; // 'menu' | 'flying' | 'game' | 'screen'  (decide cómo reaccionar al resize)
   #activeMachineId = null;
+  #activeScreenId = null;
   #cameraFlight = null; // { tween, resolve }
   #helperCamera = new THREE.PerspectiveCamera();
   #raycaster = new THREE.Raycaster();
@@ -499,7 +500,17 @@ export class SceneManager {
       }
       return [key, null]; // sin modelo: se usa el placeholder
     };
-    const entries = await Promise.all(Object.entries(files).map(([key, urls]) => loadFirst(key, urls)));
+    // Como máximo 4 modelos a la vez: descargar/parsear los 13 de golpe congela
+    // el hilo principal justo al arrancar la cinemática de la pantalla de carga.
+    const queue = Object.entries(files);
+    const entries = [];
+    const workers = Array.from({ length: 4 }, async () => {
+      while (queue.length) {
+        const [key, urls] = queue.shift();
+        entries.push(await loadFirst(key, urls));
+      }
+    });
+    await Promise.all(workers);
     this.models = Object.fromEntries(entries);
     this.roomModel = this.models.room;
 
@@ -622,6 +633,7 @@ export class SceneManager {
       obj.userData.menuPage = pageId;
       this.#pickables.push(obj);
       this.#menuScreens.set(pageId, {
+        object: obj,
         material: glowMaterial,
         baseIntensity,
         glowBoost: Math.max(0.3, baseIntensity * 2),
@@ -705,6 +717,14 @@ export class SceneManager {
     if (this.#menuRoom) this.#menuRoom.visible = visible;
     if (this.#menuLights) this.#menuLights.visible = visible;
     for (const { group } of this.#machines.values()) group.visible = visible;
+  }
+
+  /** Muestra u oculta solo `Techo` y `Luz` de menu.glb. */
+  #setMenuRoomPartsVisible(visible) {
+    for (const name of ['Techo', 'Luz']) {
+      const object = this.#menuRoom?.getObjectByName(name);
+      if (object) object.visible = visible;
+    }
   }
 
   #createStarfield() {
@@ -1056,15 +1076,96 @@ export class SceneManager {
   /** Vuelve a la vista del menú. */
   async flyToMenu() {
     const arrived = await this.#flyCamera(this.#getMenuPose(), 1.8);
-    if (arrived) this.#mode = 'menu';
+    if (arrived) {
+      this.#mode = 'menu';
+      this.#activeScreenId = null;
+    }
   }
 
   /** Vista de pájaro sobre la máquina elegida. */
   async flyToMachine(machineId) {
     this.#activeMachineId = machineId;
+    this.#activeScreenId = null;
+    setTimeout(() => this.#setMenuRoomPartsVisible(false), 800);
     const arrived = await this.#flyCamera(this.#getTopDownPose(machineId), 2.2);
     if (arrived) this.#mode = 'game';
     return arrived;
+  }
+
+  /** Punto intermedio: avanzar recto hacia las máquinas (tramo 1 de la "L"). */
+  #getMachinesWaypointPose() {
+    return {
+      position: new THREE.Vector3(0, 11, 42),
+      target: new THREE.Vector3(0, 6, 20),
+      up: new THREE.Vector3(0, 1, 0),
+    };
+  }
+
+  /** Pose frente a un cartel del menú, calculada desde su malla en el mundo. */
+  #getScreenPose(pageId) {
+    const screen = this.#menuScreens.get(pageId);
+    if (!screen?.object) return null;
+    screen.object.updateWorldMatrix(true, false);
+    const center = new THREE.Box3().setFromObject(screen.object).getCenter(new THREE.Vector3());
+
+    // Coloca la cámara en el lado del pasillo mirando al cartel: hacia el centro (x=0)
+    // y ligeramente hacia la entrada (+z), para quedar enfrente sea cual sea su pared.
+    const towardHall = new THREE.Vector3(-center.x, 0, 24 - center.z);
+    if (towardHall.lengthSq() < 1e-4) towardHall.set(0, 0, 1);
+    towardHall.normalize();
+
+    const distance = 12;
+    const position = center.clone().addScaledVector(towardHall, distance);
+    position.y = Math.max(center.y + 0.5, 9);
+    const target = center.clone();
+    target.y = Math.max(target.y - 0.2, 6);
+    return { position, target, up: new THREE.Vector3(0, 1, 0) };
+  }
+
+  /**
+   * Vuelo curvo hasta un cartel: avanza hacia las máquinas y gira suavemente hacia la pantalla.
+   */
+  async flyToScreen(pageId) {
+    const screenPose = this.#getScreenPose(pageId);
+    if (!screenPose) return false;
+
+    this.#killCameraFlight();
+    this.#mode = 'flying';
+
+    const startPos = this.camera.position.clone();
+    const startQuat = this.camera.quaternion.clone();
+    const endQuat = this.#poseQuaternion(screenPose);
+    const control = this.#getMachinesWaypointPose().position; // punto de control (hacia las máquinas)
+    const progress = { t: 0 };
+    const tmp = new THREE.Vector3();
+
+    return new Promise((resolve) => {
+      const tween = gsap.to(progress, {
+        t: 1,
+        duration: 2.0,
+        ease: 'power2.inOut',
+        onUpdate: () => {
+          const t = progress.t;
+          const inv = 1 - t;
+          // Bezier cuadrática: curva suave pasando cerca de las máquinas.
+          this.camera.position
+            .copy(startPos).multiplyScalar(inv * inv)
+            .addScaledVector(control, 2 * inv * t)
+            .addScaledVector(screenPose.position, t * t);
+          // La rotación va un poco retrasada para que primero avance y luego gire.
+          const rotT = THREE.MathUtils.smoothstep(t, 0.15, 1);
+          this.camera.quaternion.slerpQuaternions(startQuat, endQuat, rotT);
+        },
+        onComplete: () => {
+          this.#snapCamera(screenPose);
+          this.#cameraFlight = null;
+          this.#mode = 'screen';
+          this.#activeScreenId = pageId;
+          resolve(true);
+        },
+      });
+      this.#cameraFlight = { tween, resolve };
+    });
   }
 
   /** Mantiene el encuadre correcto al redimensionar la ventana. */
@@ -1079,6 +1180,10 @@ export class SceneManager {
 
     if (this.#mode === 'menu') this.#snapCamera(menuPose);
     else if (this.#mode === 'game' && this.#activeMachineId) this.#snapCamera(this.#getTopDownPose(this.#activeMachineId));
+    else if (this.#mode === 'screen' && this.#activeScreenId) {
+      const pose = this.#getScreenPose(this.#activeScreenId);
+      if (pose) this.#snapCamera(pose);
+    }
   }
 
   // ------------------------------------------------------------------------
@@ -1134,6 +1239,7 @@ export class SceneManager {
     for (const material of this.#level.ownedMaterials) material.dispose();
     for (const material of this.#glassMaterials.splice(0)) material.dispose();
     this.#setMenuVisible(true);
+    setTimeout(() => this.#setMenuRoomPartsVisible(true), 500);
     this.#level = null;
     this.#activeMachineId = null;
   }
@@ -1191,7 +1297,6 @@ export class SceneManager {
 
     // Piezas de la caja: botones del frente, LEDs rojos (vidas) y pantallas (marcador).
     shell.updateMatrixWorld(true);
-    const cabinetCenter = new THREE.Box3().setFromObject(shell).getCenter(new THREE.Vector3());
     const gameX = (v) => v.clone().applyMatrix4(matrix).x;
     const buttons = [];
     const leds = [];
@@ -1211,13 +1316,25 @@ export class SceneManager {
       else if (!/^Cilindro/.test(node.name) || mats.includes('Metal')) continue;
       else if (c.y > 16) leds.push({ name: node.name, x: gameX(c) });
       else if (c.y < 13 && size.x > 0.8 && size.z > 0.8) {
-        // Se hunde hacia dentro del mueble por su eje horizontal principal.
-        const to = cabinetCenter.clone().sub(c);
-        const dir = Math.abs(to.x) > Math.abs(to.z) ? new THREE.Vector3(Math.sign(to.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(to.z));
-        buttons.push({ name: node.name, x: gameX(c), dir });
+        // El botón es un cilindro montado en el lateral: se hunde a lo largo de su propio eje
+        // (Y local del cilindro). El sentido se decide por pareja (una por jugador).
+        const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(node.quaternion).normalize();
+        buttons.push({ name: node.name, x: gameX(c), c, axis });
       }
     }
     const byX = (a, b) => a.x - b.x;
+    const sortedButtons = buttons.sort(byX);
+    // Cada jugador tiene dos botones (izquierdo y derecho): ambos se hunden hacia el centro
+    // de su pareja (en 1 jugador coincide con el centro del mueble; en 2, cada jugador con el suyo).
+    for (let i = 0; i < sortedButtons.length; i += 2) {
+      const pair = sortedButtons.slice(i, i + 2);
+      const mid = pair.reduce((acc, b) => acc.add(b.c), new THREE.Vector3()).multiplyScalar(1 / pair.length);
+      for (const b of pair) {
+        b.dir = b.axis.clone().multiplyScalar(new THREE.Vector3().subVectors(mid, b.c).dot(b.axis) >= 0 ? 1 : -1);
+        delete b.c;
+        delete b.axis;
+      }
+    }
     // Puntos que la cámara no puede cortar: la mesa entera y las pantallas, LEDs y botones del mueble.
     const focus = [];
     const { width, length } = layout.table;
@@ -1228,7 +1345,7 @@ export class SceneManager {
       const b = new THREE.Box3().setFromObject(node, true);
       for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) focus.push(new THREE.Vector3(x, y, z).applyMatrix4(matrix));
     }
-    this.#cabinetFits.set(layout.id, { matrix, focus, buttons: buttons.sort(byX), leds: leds.sort(byX), screens: screens.sort(byX) });
+    this.#cabinetFits.set(layout.id, { matrix, focus, buttons: sortedButtons, leds: leds.sort(byX), screens: screens.sort(byX) });
   }
 
   /**
@@ -1294,6 +1411,13 @@ export class SceneManager {
     if (!button) return;
     const target = button.rest.clone().addScaledVector(button.dir, pressed ? 0.3 : 0);
     gsap.to(button.node.position, { x: target.x, y: target.y, z: target.z, duration: pressed ? 0.06 : 0.14, ease: 'power2.out', overwrite: true });
+  }
+
+  /** Suelta todos los botones del mueble (al perder el foco o salir de la partida). */
+  releaseCabinetButtons() {
+    const cabinet = this.#level?.cabinet;
+    if (!cabinet) return;
+    for (const b of cabinet.buttons) this.pressCabinetButton(b.player, b.side, false);
   }
 
   /**
