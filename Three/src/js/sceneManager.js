@@ -500,7 +500,17 @@ export class SceneManager {
       }
       return [key, null]; // sin modelo: se usa el placeholder
     };
-    const entries = await Promise.all(Object.entries(files).map(([key, urls]) => loadFirst(key, urls)));
+    // Como máximo 4 modelos a la vez: descargar/parsear los 13 de golpe congela
+    // el hilo principal justo al arrancar la cinemática de la pantalla de carga.
+    const queue = Object.entries(files);
+    const entries = [];
+    const workers = Array.from({ length: 4 }, async () => {
+      while (queue.length) {
+        const [key, urls] = queue.shift();
+        entries.push(await loadFirst(key, urls));
+      }
+    });
+    await Promise.all(workers);
     this.models = Object.fromEntries(entries);
     this.roomModel = this.models.room;
 

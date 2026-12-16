@@ -132,7 +132,7 @@ kbd {
 }
 
 /* --------------------------------------------------------------------------
-   LOADING — espacio futurista: estrellas, nebulosa, planeta y aro orbital
+   LOADING — espacio: estrellas, nebulosa tenue y título "Vitro Ball"
    -------------------------------------------------------------------------- */
 .loading {
   position: absolute;
@@ -183,7 +183,7 @@ kbd {
 }
 
 .loading__stars--near {
-  opacity: 0.85;
+  opacity: 0.55;
   background-image:
     radial-gradient(1.5px 1.5px at 40px 50px, #fff, transparent),
     radial-gradient(1.5px 1.5px at 120px 90px, var(--neon-cyan), transparent),
@@ -206,199 +206,8 @@ kbd {
     radial-gradient(40% 35% at 55% 80%, rgba(53, 240, 255, 0.18) 0%, transparent 70%),
     radial-gradient(25% 22% at 10% 85%, rgba(77, 125, 255, 0.25) 0%, transparent 70%);
   filter: blur(24px);
-  opacity: 0.8;
+  opacity: 0.4;
   animation: nebula-drift 45s ease-in-out infinite alternate;
-}
-
-.loading__planet {
-  position: absolute;
-  right: clamp(-4rem, -2vw, -1rem);
-  bottom: clamp(-6rem, -4vw, -2rem);
-  width: clamp(14rem, 34vw, 32rem);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  pointer-events: none;
-  isolation: isolate;
-  background:
-    radial-gradient(circle at 32% 30%, rgba(255, 255, 255, 0.55) 0%, transparent 12%),
-    radial-gradient(
-      circle at 32% 30%,
-      #f3eeff 0%,
-      #c8d2ff 12%,
-      #8a6dff 34%,
-      #4224a8 55%,
-      #241258 76%,
-      #0d0730 100%
-    );
-  box-shadow:
-    0 0 70px rgba(53, 240, 255, 0.24),
-    0 0 140px rgba(123, 47, 255, 0.32),
-    0 0 30px rgba(255, 61, 242, 0.12),
-    inset -30px -30px 60px rgba(0, 0, 0, 0.62),
-    inset 14px 12px 32px rgba(255, 255, 255, 0.08),
-    inset -8px -4px 24px rgba(53, 240, 255, 0.12);
-  opacity: 0.92;
-  animation: planet-float 18s ease-in-out infinite;
-}
-
-/* Nubes / bandas luminosas sobre la superficie. */
-.loading__planet::before {
-  content: '';
-  position: absolute;
-  inset: 3%;
-  border-radius: 50%;
-  background:
-    radial-gradient(ellipse at 38% 42%, rgba(255, 255, 255, 0.3) 0%, transparent 28%),
-    radial-gradient(ellipse at 68% 58%, rgba(203, 213, 255, 0.24) 0%, transparent 32%),
-    radial-gradient(ellipse at 52% 24%, rgba(255, 255, 255, 0.16) 0%, transparent 24%),
-    repeating-linear-gradient(
-      165deg,
-      transparent 0 10%,
-      rgba(255, 255, 255, 0.09) 11% 15%,
-      transparent 16% 30%
-    );
-  mix-blend-mode: screen;
-  opacity: 0.7;
-  animation: planet-clouds 28s linear infinite;
-}
-
-/* Anillo orbital con luz perimetral. */
-.loading__planet::after {
-  content: '';
-  position: absolute;
-  inset: -12% -8%;
-  border-radius: 50%;
-  border: 1px solid rgba(53, 240, 255, 0.45);
-  border-top-color: rgba(255, 255, 255, 0.65);
-  border-bottom-color: rgba(255, 61, 242, 0.45);
-  transform: rotate(-18deg) scaleX(1.18) scaleY(0.32);
-  box-shadow:
-    0 0 18px rgba(53, 240, 255, 0.3),
-    inset 0 0 12px rgba(53, 240, 255, 0.2);
-}
-
-/* Satélite orbitando el planeta. */
-.loading__moon {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 12%;
-  aspect-ratio: 1;
-  margin-top: -6%;
-  margin-left: -6%;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #fff 0%, #d9f4ff 28%, #9fb4d4 58%, #3c4a68 100%);
-  box-shadow:
-    0 0 12px rgba(255, 255, 255, 0.3),
-    inset -4px -4px 8px rgba(0, 0, 0, 0.55);
-  animation: moon-orbit 16s linear infinite;
-}
-
-.loading__comet {
-  position: absolute;
-  top: 18%;
-  left: -15%;
-  width: clamp(120px, 18vw, 260px);
-  height: 1.5px;
-  pointer-events: none;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, rgba(53, 240, 255, 0.9) 70%, #fff);
-  box-shadow: 0 0 12px rgba(53, 240, 255, 0.6);
-  transform: rotate(12deg);
-  opacity: 0;
-  animation: comet-fly 11s ease-in infinite;
-}
-
-/* Tráfico orbital en el centro: dos naves pequeñas, una persiguiendo y disparando. */
-.loading__ship {
-  position: absolute;
-  left: 0;
-  z-index: 1;
-  width: clamp(56px, 7.4vw, 100px);
-  height: clamp(28px, 3.7vw, 50px);
-  pointer-events: none;
-  transform: translateX(110vw);
-  will-change: transform;
-}
-
-.loading__ship svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  filter: drop-shadow(0 0 6px currentColor) drop-shadow(0 0 13px currentColor);
-}
-
-.loading__ship--lead {
-  top: 45%;
-  color: var(--neon-cyan);
-  animation: ship-cross 5.4s linear infinite both;
-}
-
-.loading__ship--chaser {
-  top: 54%;
-  color: var(--neon-magenta);
-  animation: ship-cross 5.05s linear infinite both;
-}
-
-.loading__ship--chaser::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: -24px;
-  width: 24px;
-  height: 1.5px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, currentColor, #fff);
-  box-shadow: 0 0 8px currentColor;
-  opacity: 0;
-  transform: translateY(-50%);
-  animation: ship-fire 0.55s steps(1, end) infinite;
-}
-
-.loading__scanlines {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: repeating-linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, 0) 0px,
-    rgba(255, 255, 255, 0) 2px,
-    rgba(0, 0, 0, 0.16) 3px,
-    rgba(0, 0, 0, 0.16) 4px
-  );
-  opacity: 0.45;
-  mix-blend-mode: soft-light;
-}
-
-.loading__frame {
-  position: absolute;
-  inset: clamp(0.8rem, 2.5vw, 2rem);
-  pointer-events: none;
-  border: 1px solid rgba(53, 240, 255, 0.14);
-  border-radius: 0.4rem;
-  box-shadow: inset 0 0 60px rgba(53, 240, 255, 0.05);
-}
-
-.loading__frame::before,
-.loading__frame::after {
-  content: '';
-  position: absolute;
-  width: clamp(1.2rem, 3vw, 2.4rem);
-  height: clamp(1.2rem, 3vw, 2.4rem);
-  border-color: var(--neon-cyan);
-  border-style: solid;
-}
-
-.loading__frame::before {
-  top: -1px;
-  left: -1px;
-  border-width: 2px 0 0 2px;
-}
-
-.loading__frame::after {
-  right: -1px;
-  bottom: -1px;
-  border-width: 0 2px 2px 0;
 }
 
 /* --- Título --------------------------------------------------------------- */
@@ -406,129 +215,133 @@ kbd {
   position: relative;
   z-index: 2;
   margin: 0;
-  font-family: var(--font-display);
-  font-weight: 400;
-  font-size: clamp(2.6rem, 11vw, 8rem);
+  font-family: 'Orbitron', var(--font-display);
+  font-weight: 900;
+  font-size: clamp(2.1rem, 9.5vw, 7rem);
   line-height: 1;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--ink);
   text-shadow:
-    0 0 0.25em rgba(53, 240, 255, 0.45),
-    0 0 0.8em rgba(53, 240, 255, 0.3),
-    0 0 1.2em rgba(255, 61, 242, 0.22);
+    0 0 0.18em rgba(53, 240, 255, 0.35),
+    0 0 0.55em rgba(53, 240, 255, 0.18);
   animation: title-pulse 4s ease-in-out infinite;
 }
 
-/* La "o": aro orbital neón sentado sobre la línea base del texto. */
-.loading__o {
-  position: relative;
+/* Palabras y letras: cada letra es un bloque para poder lanzarla en la explosión. */
+.loading__word {
   display: inline-block;
-  width: 0.8em;
-  height: 0.8em;
-  margin: 0 0.02em;
-  border: 0.1em solid var(--neon-cyan);
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 35%, #171046 0%, #07041c 80%);
-  box-shadow:
-    0 0 0.25em var(--neon-cyan),
-    0 0 0.8em rgba(53, 240, 255, 0.45),
-    inset 0 0 0.3em rgba(53, 240, 255, 0.55);
+  white-space: nowrap;
 }
 
-.loading__o::before {
-  content: '';
+.loading__word + .loading__word {
+  margin-left: 0.16em;
+}
+
+.loading__letter {
+  display: inline-block;
+  transform: translate(0, 0) rotate(0deg);
+  will-change: transform, opacity, filter;
+}
+
+.loading__title.is-exploding {
+  animation: none;
+}
+
+.loading__title.is-exploding .loading__letter {
+  animation: letter-blast 0.85s cubic-bezier(0.2, 0.75, 0.25, 1) forwards;
+  animation-delay: var(--delay, 0s);
+}
+
+/* --- Explosión del título -------------------------------------------------- */
+.loading__boom {
   position: absolute;
-  inset: -0.3em;
-  border-radius: 50%;
-  border: 1px dashed rgba(255, 61, 242, 0.55);
-  animation: orbit-spin 9s linear infinite;
-}
-
-.loading__o::after {
-  content: '';
-  position: absolute;
-  inset: -0.15em;
-  border-radius: 50%;
-  border: 1px solid rgba(53, 240, 255, 0.4);
-  animation: ring-pulse 2.4s ease-out infinite;
-}
-
-/* La bola: loadingScreen.js la mueve con transform. */
-.loading__ball {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 0.2em;
-  height: 0.2em;
-  margin: -0.1em 0 0 -0.1em;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #fff 0%, var(--neon-cyan) 35%, #1b6dff 65%, var(--neon-magenta) 100%);
-  box-shadow:
-    0 0 0.15em #fff,
-    0 0 0.3em var(--neon-cyan),
-    0 0 0.55em rgba(255, 61, 242, 0.55);
-  animation: ball-pulse 1.6s ease-in-out infinite;
-  will-change: transform;
-}
-
-/* --- Progreso ------------------------------------------------------------- */
-.loading__progress {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  gap: 0.6rem;
-  justify-items: center;
-  width: min(380px, 60vw);
-  color: var(--ink-dim);
-  font-size: 0.95rem;
-}
-
-.loading__track {
-  position: relative;
-  width: 100%;
-  height: 10px;
-  border: 1px solid rgba(53, 240, 255, 0.35);
-  border-radius: 999px;
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.08) 0 1px, transparent 1px 12px),
-    rgba(255, 255, 255, 0.07);
-  box-shadow:
-    inset 0 0 0.6rem rgba(53, 240, 255, 0.12),
-    0 0 1rem rgba(53, 240, 255, 0.15);
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
   overflow: hidden;
 }
 
-.loading__track::after {
-  content: '';
+.loading__flash {
   position: absolute;
   inset: 0;
-  z-index: 1;
-  border-radius: inherit;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
-  transform: translateX(-100%);
-  animation: scan-sweep 2.2s ease-in-out infinite;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(170, 240, 255, 0.7) 22%,
+    rgba(123, 47, 255, 0.35) 42%,
+    transparent 70%
+  );
 }
 
-.loading__fill {
+.loading__wave {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18vmin;
+  height: 18vmin;
+  margin: -9vmin 0 0 -9vmin;
+  border-radius: 50%;
+  border: 2px solid rgba(53, 240, 255, 0.85);
+  box-shadow:
+    0 0 24px rgba(53, 240, 255, 0.65),
+    inset 0 0 24px rgba(53, 240, 255, 0.45);
+  opacity: 0;
+}
+
+.loading__wave--2 {
+  border-color: rgba(255, 61, 242, 0.85);
+  box-shadow:
+    0 0 24px rgba(255, 61, 242, 0.65),
+    inset 0 0 24px rgba(255, 61, 242, 0.45);
+}
+
+.loading__sparks {
+  position: absolute;
+  inset: 0;
+}
+
+.loading__spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--len, 24px);
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #fff, var(--c, var(--neon-cyan)));
+  box-shadow: 0 0 8px var(--c, var(--neon-cyan));
+  transform-origin: 0 50%;
+  opacity: 0;
+}
+
+.loading.is-exploding .loading__flash {
+  animation: boom-flash 0.7s ease-out forwards;
+}
+
+.loading.is-exploding .loading__wave {
+  animation: boom-wave 0.9s cubic-bezier(0.15, 0.7, 0.3, 1) forwards;
+}
+
+.loading.is-exploding .loading__wave--2 {
+  animation-delay: 0.12s;
+}
+
+.loading.is-exploding .loading__spark {
+  animation: spark-fly var(--dur, 0.7s) cubic-bezier(0.15, 0.75, 0.25, 1) forwards;
+  animation-delay: var(--delay, 0s);
+}
+
+/* Canvas de las naves: por encima del título y de la explosión para que la crucen. */
+.loading__ships {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
   width: 100%;
   height: 100%;
-  transform: scaleX(0);
-  transform-origin: left;
-  background: linear-gradient(90deg, var(--neon-cyan), #4d7dff, var(--neon-magenta), var(--neon-cyan));
-  background-size: 200% 100%;
-  box-shadow: 0 0 0.5em rgba(53, 240, 255, 0.5);
-  transition: transform 0.25s ease-out;
-  animation: plasma-flow 2.4s linear infinite;
-}
-
-.loading__percent {
-  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--neon-cyan);
-  text-shadow: 0 0 0.5em rgba(53, 240, 255, 0.5);
+  display: block;
+  pointer-events: none;
 }
 
 /* --- Animaciones ---------------------------------------------------------- */
@@ -569,167 +382,87 @@ kbd {
   }
 }
 
-@keyframes planet-float {
+@keyframes title-pulse {
   0%,
   100% {
-    transform: translateY(0);
+    text-shadow:
+      0 0 0.18em rgba(53, 240, 255, 0.35),
+      0 0 0.55em rgba(53, 240, 255, 0.18);
   }
   50% {
-    transform: translateY(-12px);
+    text-shadow:
+      0 0 0.24em rgba(53, 240, 255, 0.5),
+      0 0 0.75em rgba(53, 240, 255, 0.28);
   }
 }
 
-@keyframes planet-clouds {
-  to {
-    transform: rotate(360deg);
+@keyframes letter-blast {
+  0% {
+    transform: translate(0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+    filter: blur(0);
   }
-}
-
-@keyframes moon-orbit {
-  from {
-    transform: rotate(0deg) translateX(450%);
-  }
-  to {
-    transform: rotate(360deg) translateX(450%);
-  }
-}
-
-@keyframes ship-cross {
-  from {
-    transform: translateX(110vw);
-  }
-  to {
-    transform: translateX(calc(-110vw - 100%));
-  }
-}
-
-@keyframes ship-fire {
-  0%,
-  45%,
-  100% {
-    opacity: 0;
-  }
-  50%,
-  68% {
+  22% {
     opacity: 1;
   }
+  100% {
+    transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(var(--rot, 0deg)) scale(1.7);
+    opacity: 0;
+    filter: blur(10px);
+  }
 }
 
-@keyframes comet-fly {
+@keyframes boom-flash {
   0% {
-    transform: rotate(12deg) translateX(0);
     opacity: 0;
   }
   8% {
     opacity: 1;
   }
-  30% {
-    transform: rotate(12deg) translateX(120vw);
-    opacity: 0;
-  }
   100% {
-    transform: rotate(12deg) translateX(120vw);
     opacity: 0;
   }
 }
 
-@keyframes title-pulse {
-  0%,
-  100% {
-    text-shadow:
-      0 0 0.25em rgba(53, 240, 255, 0.45),
-      0 0 0.8em rgba(53, 240, 255, 0.3),
-      0 0 1.2em rgba(255, 61, 242, 0.22);
-  }
-  50% {
-    text-shadow:
-      0 0 0.3em rgba(53, 240, 255, 0.65),
-      0 0 1em rgba(53, 240, 255, 0.45),
-      0 0 1.5em rgba(255, 61, 242, 0.35);
-  }
-}
-
-@keyframes orbit-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes ring-pulse {
+@keyframes boom-wave {
   0% {
-    transform: scale(0.85);
-    opacity: 0.9;
+    transform: scale(0.15);
+    opacity: 1;
+    border-width: 6px;
+  }
+  60% {
+    opacity: 0.65;
   }
   100% {
-    transform: scale(1.2);
+    transform: scale(6.5);
     opacity: 0;
+    border-width: 1px;
   }
 }
 
-@keyframes ball-pulse {
-  0%,
-  100% {
-    box-shadow:
-      0 0 0.15em #fff,
-      0 0 0.3em var(--neon-cyan),
-      0 0 0.55em rgba(255, 61, 242, 0.55);
-  }
-  50% {
-    box-shadow:
-      0 0 0.2em #fff,
-      0 0 0.45em var(--neon-cyan),
-      0 0 0.8em rgba(255, 61, 242, 0.8);
-  }
-}
-
-@keyframes scan-sweep {
+@keyframes spark-fly {
   0% {
-    transform: translateX(-100%);
+    opacity: 1;
+    transform: rotate(var(--rot, 0rad)) translateX(0) scaleX(0.35);
   }
-  55%,
+  65% {
+    opacity: 1;
+  }
   100% {
-    transform: translateX(100%);
-  }
-}
-
-@keyframes plasma-flow {
-  from {
-    background-position: 0% 50%;
-  }
-  to {
-    background-position: 200% 50%;
+    opacity: 0;
+    transform: rotate(var(--rot, 0rad)) translateX(var(--d, 120px)) scaleX(0.08);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .loading__stars,
   .loading__nebula,
-  .loading__planet,
-  .loading__planet::before,
-  .loading__moon,
-  .loading__comet,
-  .loading__ship,
-  .loading__ship--chaser::after,
-  .loading__title,
-  .loading__o::before,
-  .loading__o::after,
-  .loading__ball,
-  .loading__track::after,
-  .loading__fill {
+  .loading__title {
     animation: none;
   }
 
-  .loading__ship,
-  .loading__ship--lead {
-    transform: translateX(45vw);
-  }
-
-  .loading__ship--chaser {
-    transform: translateX(55vw);
-  }
-
-  .loading__ship--chaser::after {
-    opacity: 0.7;
+  .loading__ships {
+    display: none;
   }
 }
 
@@ -1529,7 +1262,6 @@ kbd {
   #webgl,
   .layer,
   .loading,
-  .loading__fill,
   .btn {
     transition-duration: 0.01ms;
   }

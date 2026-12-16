@@ -483,10 +483,19 @@ async function openMenuPage(pageId) {
 // 4. Qué hace cada estado
 // ===========================================================================
 
+/**
+ * La pantalla de carga dura ~7 s (6,3 s de cinemática + 0,7 s de fundido). Si los
+ * modelos aún no han terminado de cargar al llegar a ese tope, se entra igualmente:
+ * `loadAssets` sigue en segundo plano y la escena del menú se monta al completarse.
+ */
+const LOADING_MAX_MS = 6300;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 fsm.register(GameState.LOADING, {
   async onEnter() {
     ui.showLoading();
-    await sceneManager.loadAssets((progress) => ui.setLoadingProgress(progress));
+    const assets = sceneManager.loadAssets((progress) => ui.setLoadingProgress(progress));
+    await Promise.race([assets, sleep(LOADING_MAX_MS)]);
 
     // El canvas aparece mientras la pantalla de carga se desvanece (fundido cruzado).
     const hidingLoader = ui.hideLoading();
@@ -729,6 +738,9 @@ function frame(timestamp) {
 
   // UI_PAGES: la escena 3D está en pausa (ni se actualiza ni se renderiza).
   if (fsm.isUIPage()) return;
+  // LOADING: la pantalla de carga tapa el canvas; no gastar GPU para que la
+  // cinemática de las naves no vaya a tirones mientras se cargan los modelos.
+  if (fsm.is(GameState.LOADING)) return;
 
   elapsed += dt;
   sceneManager.update(dt, elapsed);
