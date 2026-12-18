@@ -333,6 +333,37 @@ kbd {
   animation-delay: var(--delay, 0s);
 }
 
+
+/* Aviso para empezar: el navegador no deja sonar el audio hasta el primer gesto. */
+.loading__prompt {
+  position: absolute;
+  left: 50%;
+  bottom: max(12vh, 3rem);
+  z-index: 5;
+  margin: 0;
+  transform: translateX(-50%);
+  padding: 0.7rem 1.6rem;
+  border: 1.5px solid var(--neon-cyan);
+  border-radius: 999px;
+  background: rgba(8, 5, 32, 0.72);
+  box-shadow: 0 0 18px rgba(53, 240, 255, 0.35);
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: clamp(0.95rem, 2.6vw, 1.2rem);
+  letter-spacing: 0.04em;
+  text-align: center;
+  color: var(--ink);
+  animation: prompt-blink 1.6s ease-in-out infinite;
+}
+
+.loading__prompt[hidden] {
+  display: none;
+}
+
+@keyframes prompt-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
 /* Canvas de las naves: por encima del título y de la explosión para que la crucen. */
 .loading__ships {
   position: absolute;
@@ -457,6 +488,7 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   .loading__stars,
   .loading__nebula,
+  .loading__prompt,
   .loading__title {
     animation: none;
   }
@@ -859,20 +891,6 @@ kbd {
 .music-btn__icon {
   font-size: 1rem;
   line-height: 1;
-}
-
-/* Botón oculto que se pulsa una sola vez al cargar para intentar desbloquear la música. */
-.audio-autoclick {
-  position: fixed;
-  left: -9999px;
-  top: -9999px;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-  border: 0;
-  padding: 0;
-  margin: 0;
 }
 
 /* Selector de modo en Cómo jugar */

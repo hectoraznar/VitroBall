@@ -53,66 +53,6 @@ renderer.toneMappingExposure = 1.0;
 const sceneManager = new SceneManager({ aspect: window.innerWidth / window.innerHeight });
 const audio = new AudioManager();
 
-// Música desde el primer instante posible. Los navegadores bloquean el audio
-// hasta que hay un gesto real del usuario, así que:
-//   1) se intenta arrancar ya al cargar,
-//   2) se reintenta en cuanto ocurre CUALQUIER gesto (clic, tecla, rueda, touch…),
-//   3) y se reintenta al volver a la pestaña.
-// En cuanto uno de esos intentos desbloquea el AudioContext, la música sigue sola
-// sin que el jugador tenga que hacer nada especial.
-const startAudioOnce = () => {
-  try { audio.unlock(); } catch {}
-  if (audio.isMusicEnabled()) {
-    try { audio.startMusic(); } catch {}
-  }
-};
-startAudioOnce();
-
-const GESTURES = ['pointerdown', 'pointerup', 'click', 'keydown', 'touchstart', 'touchend', 'wheel'];
-const removeGestureUnlock = () => {
-  for (const type of GESTURES) window.removeEventListener(type, startAudioOnce, true);
-  document.removeEventListener('visibilitychange', onVisible);
-};
-const onVisible = () => {
-  if (document.visibilityState === 'visible') startAudioOnce();
-};
-for (const type of GESTURES) window.addEventListener(type, startAudioOnce, true);
-document.addEventListener('visibilitychange', onVisible);
-// Refuerzos tras el load (algunos navegadores permiten resume tras el primer tick).
-setTimeout(startAudioOnce, 300);
-setTimeout(startAudioOnce, 1000);
-// Si ya suena la música, dejamos de escuchar gestos (no hace falta más).
-const audioPoll = setInterval(() => {
-  if (audio.ready && audio.isMusicEnabled()) {
-    removeGestureUnlock();
-    clearInterval(audioPoll);
-  }
-}, 250);
-
-// --- Auto-click único al cargar (petición explícita) -------------------------
-// Se crea un botón oculto y se "pulsa" una sola vez al cargar. Los navegadores
-// pueden ignorar clics sintéticos para autoplay; si lo permiten, la música
-// arranca aquí; si no, los listeners de gestos reales de arriba la arrancarán.
-const audioAutoBtn = document.createElement('button');
-audioAutoBtn.type = 'button';
-audioAutoBtn.className = 'audio-autoclick';
-audioAutoBtn.tabIndex = -1;
-audioAutoBtn.setAttribute('aria-hidden', 'true');
-audioAutoBtn.addEventListener('click', startAudioOnce);
-(document.body || document.documentElement).appendChild(audioAutoBtn);
-const fireAutoClick = () => {
-  try { audioAutoBtn.click(); } catch {}
-  try {
-    // Además, un pointerdown sintético por si el navegador lo tiene en cuenta.
-    window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse' }));
-  } catch {}
-};
-setTimeout(fireAutoClick, 0);
-setTimeout(fireAutoClick, 600);
-if (document.readyState !== 'complete') {
-  window.addEventListener('load', () => setTimeout(fireAutoClick, 0), { once: true });
-}
-
 let composer = null;
 if (USE_BLOOM) {
   // Con post-procesado se pierde el antialiasing del canvas. Antes se usaba MSAA x4 en el render
@@ -310,7 +250,7 @@ function beginPlay() {
   ui.hideStylePicker();
   physics.startServing();
   audio.playStart();
-  audio.startMusic();
+  audio.playMusic();
 }
 
 /** Usa la habilidad VITRO de un jugador. */
@@ -595,10 +535,36 @@ async function openMenuPage(pageId) {
 const LOADING_MAX_MS = 6300;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Primer gesto del usuario (tecla, clic o toque). El navegador no deja sonar el
+ * audio hasta entonces; AudioManager escucha los mismos eventos y lo desbloquea.
+ */
+function waitForFirstGesture() {
+  return new Promise((resolve) => {
+    const types = ['pointerup', 'keydown', 'touchend', 'click'];
+    audio.whenReady(resolve); // el audio ya suena: adelante
+    const onGesture = () => {
+      for (const type of types) window.removeEventListener(type, onGesture, true);
+      // resume() es asíncrono: se espera a que el audio arranque para no perder el
+      // primer efecto. Si no arranca (sin Web Audio, gesto no válido...), se sigue igual.
+      setTimeout(resolve, 400);
+    };
+    for (const type of types) window.addEventListener(type, onGesture, true);
+  });
+}
+
 fsm.register(GameState.LOADING, {
   async onEnter() {
-    ui.showLoading();
+    // Música de fondo desde la pantalla de título. Si el navegador bloquea el audio,
+    // empieza en cuanto el usuario pulse una tecla o haga clic (aviso de la pantalla de carga).
+    audio.playMusic();
+    // Los modelos empiezan a cargar ya, también mientras se espera el gesto para el audio.
     const assets = sceneManager.loadAssets((progress) => ui.setLoadingProgress(progress));
+    await ui.showLoading({
+      gate: audio.ready ? null : waitForFirstGesture(),
+      onPlay: () => audio.playShipsFlyby(4.05), // hasta la explosión del título (INTRO_TIMING.burst)
+      onBurst: () => audio.playExplosion(),
+    });
     await Promise.race([assets, sleep(LOADING_MAX_MS)]);
 
     // El canvas aparece mientras la pantalla de carga se desvanece (fundido cruzado).
@@ -613,6 +579,7 @@ fsm.register(GameState.LOADING, {
 fsm.register(GameState.MENU, {
   async onEnter({ from }) {
     menuReady = false;
+    audio.playMusic(); // música del menú (suena en cuanto el navegador deje reproducir audio)
     if (from === GameState.LOADING) {
       ui.showMenu();
       await sceneManager.playIntro();
@@ -691,7 +658,6 @@ function toNdc(event) {
 // --- Ratón / toque sobre el canvas ---
 const activeTouches = new Map(); // pointerId -> { player, side }
 
-window.addEventListener('pointerdown', () => audio.unlock(), { passive: true });
 
 canvas.addEventListener('pointermove', (event) => {
   if (!menuReady || !fsm.is(GameState.MENU)) return;
@@ -804,7 +770,6 @@ function releaseAllFlippers() {
 }
 
 window.addEventListener('keydown', (event) => {
-  audio.unlock();
   if (event.code === 'Escape') {
     if (fsm.is(GameState.GAMEPLAY, GameState.HISTORY, GameState.HOW_TO_PLAY)) fsm.transitionTo(GameState.MENU);
     return;

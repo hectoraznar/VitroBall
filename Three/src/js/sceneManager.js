@@ -1340,7 +1340,7 @@ export class SceneManager {
 
     const layout = LEVEL_LAYOUTS[machineId];
     const machine = this.#machines.get(machineId);
-    const { group, meshes, bumpers, ball, balls, ballShadow, ballShadows, trail, ownedMaterials, launchers, boosts, pads, cabinet } = this.#buildLevelMeshes(layout);
+    const { group, meshes, bumpers, ball, balls, ballShadow, ballShadows, trails, ownedMaterials, launchers, boosts, pads, cabinet } = this.#buildLevelMeshes(layout);
 
     group.position.copy(machine.basePosition);
     group.scale.setScalar(0.55);
@@ -1348,7 +1348,7 @@ export class SceneManager {
     // Se ocultan la sala y las máquinas del menú: la mesa es larga y podría
     // taparse con el decorado o con la otra máquina.
     this.#setMenuVisible(false);
-    this.#level = { machineId, group, bumpers, ball, balls, ballShadow, ballShadows, trail, ownedMaterials, launchers, boosts, pads, cabinet, holes: [] };
+    this.#level = { machineId, group, bumpers, ball, balls, ballShadow, ballShadows, trails, ownedMaterials, launchers, boosts, pads, cabinet, holes: [] };
 
     await new Promise((resolve) => {
       gsap.to(group.scale, { x: 1, y: 1, z: 1, duration: 0.7, ease: 'back.out(1.5)', onComplete: resolve });
@@ -1389,27 +1389,27 @@ export class SceneManager {
     if (bumper) bumper.flash = 1;
   }
 
-  /** Habilidad Ninja: activa/desactiva el rastro que deja la bola invisible. */
+  /**
+   * Habilidad Ninja: activa/desactiva el rastro que dejan las bolas invisibles.
+   * Hay un rastro por bola (modo coreano: tres), y solo se ve el de las bolas en juego.
+   */
   setBallTrail(active) {
-    const trail = this.#level?.trail;
-    if (!trail) return;
-    trail.active = active;
-    trail.points.visible = active;
-    if (active) {
-      // Se rellena con la posición actual para que el rastro no salga del origen.
-      const { x, y, z } = this.#level.ball.position;
-      for (let i = 0; i < trail.positions.length; i += 3) trail.positions.set([x, y, z], i);
-      trail.points.geometry.attributes.position.needsUpdate = true;
+    const trails = this.#level?.trails;
+    if (!trails) return;
+    for (const trail of trails) {
+      trail.active = active;
+      trail.wasInPlay = false; // al activarse se rellena con la posición actual de su bola
+      trail.points.visible = false;
     }
   }
 
-  /**
-   * Coloca una copia de la mesa de Blender en el grupo del nivel (rotación 90°,
-   * MODEL_SCALE y desplazamiento del layout) y devuelve un buscador de sus piezas:
-   * cada pieza física (bumper, estrella, flipper) toma la pieza del modelo más
-   * cercana, así el destello y el movimiento se ven sobre el modelo real.
-   * @returns {null | { take: (pattern: RegExp, x: number, z: number, maxDist: number) => THREE.Object3D | null }}
-   */
+  /** Rellena un rastro con la posición actual de su bola (para que no salga de otro sitio). */
+  #resetTrail(trail) {
+    const { x, y, z } = trail.ball.position;
+    for (let i = 0; i < trail.positions.length; i += 3) trail.positions.set([x, y, z], i);
+    trail.points.geometry.attributes.position.needsUpdate = true;
+  }
+
   /**
    * Calcula dónde va la caja vacía (Maquina*Vacia.glb) para que rodee la mesa del juego:
    * una pieza que está igual en el mueble completo y en la mesa suelta da la transformación.
@@ -1686,6 +1686,13 @@ export class SceneManager {
     }
   }
 
+  /**
+   * Coloca una copia de la mesa de Blender en el grupo del nivel (rotación 90°,
+   * MODEL_SCALE y desplazamiento del layout) y devuelve un buscador de sus piezas:
+   * cada pieza física (bumper, estrella, flipper) toma la pieza del modelo más
+   * cercana, así el destello y el movimiento se ven sobre el modelo real.
+   * @returns {null | { take: (pattern: RegExp, x: number, z: number, maxDist: number) => THREE.Object3D | null }}
+   */
   #placeTableModel(layout, group) {
     const source = layout.model && this.models[layout.model.key];
     if (!source) return null;
@@ -2147,19 +2154,19 @@ export class SceneManager {
     const ball = balls[0];
     const ballShadow = ballShadows[0];
 
-    // Rastro de la habilidad Ninja: últimas posiciones de la bola invisible.
+    // Rastro de la habilidad Ninja: últimas posiciones de cada bola invisible (uno por bola).
     const TRAIL_POINTS = 60;
-    const trailPositions = new Float32Array(TRAIL_POINTS * 3);
-    const trailGeometry = new THREE.BufferGeometry();
-    trailGeometry.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
-    const trailPoints = new THREE.Points(
-      trailGeometry,
-      new THREE.PointsMaterial({ color: PALETTE.amber, size: 0.22, transparent: true, opacity: 0.55, depthWrite: false })
-    );
-    trailPoints.visible = false;
-    trailPoints.frustumCulled = false;
-    group.add(trailPoints);
-    const trail = { points: trailPoints, positions: trailPositions, active: false };
+    const trailMaterial = new THREE.PointsMaterial({ color: PALETTE.amber, size: 0.22, transparent: true, opacity: 0.55, depthWrite: false });
+    const trails = balls.map((trailBall) => {
+      const positions = new Float32Array(TRAIL_POINTS * 3);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const points = new THREE.Points(geometry, trailMaterial);
+      points.visible = false;
+      points.frustumCulled = false;
+      group.add(points);
+      return { ball: trailBall, points, positions, active: false, wasInPlay: false };
+    });
 
     // --- Lanzador: agujero negro en el fondo del carril (gira más rápido al cargar) ---
     const plungerMeshes = {};
@@ -2214,7 +2221,7 @@ export class SceneManager {
       group.add(tableLight);
     }
 
-    return { group, meshes: { ball, balls, flippers: flipperMeshes, plungers: plungerMeshes, movers }, bumpers, ball, balls, ballShadow, ballShadows, trail, ownedMaterials, launchers, boosts, pads, cabinet };
+    return { group, meshes: { ball, balls, flippers: flipperMeshes, plungers: plungerMeshes, movers }, bumpers, ball, balls, ballShadow, ballShadows, trails, ownedMaterials, launchers, boosts, pads, cabinet };
   }
 
   /** Textura de la mesa dibujada en un canvas: estrellas, rejilla y órbitas. */
@@ -2330,10 +2337,20 @@ export class SceneManager {
         bumper.ring?.scale.copy(bumper.baseScale).multiplyScalar(1 + bumper.flash * 0.18);
       }
 
-      const { trail, ball } = this.#level;
-      if (trail.active) {
+      for (const trail of this.#level.trails) {
+        if (!trail.active) continue;
+        const inPlay = Boolean(trail.ball.userData.inPlay);
+        trail.points.visible = inPlay;
+        if (!inPlay) {
+          trail.wasInPlay = false;
+          continue;
+        }
+        // Bola que acaba de entrar en juego (o de reaparecer): el rastro empieza donde está.
+        if (!trail.wasInPlay) this.#resetTrail(trail);
+        trail.wasInPlay = true;
+        const { x, y, z } = trail.ball.position;
         trail.positions.copyWithin(3, 0, trail.positions.length - 3);
-        trail.positions.set([ball.position.x, ball.position.y, ball.position.z], 0);
+        trail.positions.set([x, y, z], 0);
         trail.points.geometry.attributes.position.needsUpdate = true;
       }
 

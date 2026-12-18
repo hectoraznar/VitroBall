@@ -123,11 +123,20 @@ export class PhysicsWorld {
     return this.balls.some((rec) => rec.inPlay);
   }
 
-  /** Registro interno nuevo para una bola. */
-  #makeBallRecord() {
-    return {
-      body: null,
-      mesh: null,
+  /**
+   * Registro interno nuevo para una bola, con su cuerpo físico y su detector de choques.
+   * @param {THREE.Object3D|null} mesh
+   */
+  #makeBallRecord(mesh = null) {
+    const rec = {
+      body: new CANNON.Body({
+        mass: 1,
+        material: this.mats.ball,
+        shape: new CANNON.Sphere(this.layout.ball.radius),
+        linearDamping: 0.02,
+        angularDamping: 0.3,
+      }),
+      mesh,
       inPlay: false,
       stuck: { x: 0, z: 0, t: 0, tries: 0, rx: 1e9, rz: 1e9 }, // detector de bola atascada
       holeLock: -1, // agujero por el que acaba de salir la bola: no cuenta hasta que se aleje
@@ -139,6 +148,23 @@ export class PhysicsWorld {
       flipperKick: false,
       onCollide: null,
     };
+    rec.onCollide = (event) => {
+      const data = event.body?.userData;
+      if (data?.type === 'bumper') rec.pendingKicks.push(event.body);
+      else if (data?.type === 'flipper') {
+        rec.lastHitter = data.player;
+        // Flipper subiendo: golpe extra hacia arriba (palancas más fuertes).
+        if (Math.abs(event.body.angularVelocity.y) > 1) rec.flipperKick = true;
+      }
+
+      // Sonido de choque: intensidad según la velocidad de impacto.
+      const v = rec.body.velocity;
+      const strength = Math.min(1, Math.hypot(v.x, v.y, v.z) / 35);
+      const kind = data?.type === 'bumper' ? 'bumper' : data?.type === 'flipper' ? 'flipper' : 'wall';
+      this.callbacks.onCollision?.(strength, kind);
+    };
+    rec.body.addEventListener('collide', rec.onCollide);
+    return rec;
   }
 
   /**
@@ -398,40 +424,10 @@ export class PhysicsWorld {
     }
   }
 
-  #createBall({ ball }, meshes = {}) {
+  #createBall(_layout, meshes = {}) {
     const ballMeshes = meshes.balls ?? (meshes.ball ? [meshes.ball] : []);
     this.balls = [];
-    for (let i = 0; i < this.ballCount; i++) {
-      const rec = this.#makeBallRecord();
-      rec.mesh = ballMeshes[i] ?? null;
-      rec.body = new CANNON.Body({
-        mass: 1,
-        material: this.mats.ball,
-        shape: new CANNON.Sphere(ball.radius),
-        linearDamping: 0.02,
-        angularDamping: 0.3,
-      });
-      rec.onCollide = (event) => {
-        const data = event.body?.userData;
-        if (data?.type === 'bumper') rec.pendingKicks.push(event.body);
-        else if (data?.type === 'flipper') {
-          rec.lastHitter = data.player;
-          // Flipper subiendo: golpe extra hacia arriba (palancas más fuertes).
-          if (Math.abs(event.body.angularVelocity.y) > 1) rec.flipperKick = true;
-        }
-
-        // Sonido de choque: intensidad según la velocidad de impacto.
-        const v = rec.body?.velocity;
-        if (v) {
-          const speed = Math.hypot(v.x, v.y, v.z);
-          const strength = Math.min(1, speed / 35);
-          const kind = data?.type === 'bumper' ? 'bumper' : data?.type === 'flipper' ? 'flipper' : 'wall';
-          this.callbacks.onCollision?.(strength, kind);
-        }
-      };
-      rec.body.addEventListener('collide', rec.onCollide);
-      this.balls.push(rec);
-    }
+    for (let i = 0; i < this.ballCount; i++) this.balls.push(this.#makeBallRecord(ballMeshes[i] ?? null));
   }
 
   // ------------------------------------------------------------------------
@@ -816,6 +812,7 @@ export class PhysicsWorld {
       if (!mesh) continue;
       const body = rec.body;
       mesh.visible = rec.inPlay && !this.ghost;
+      mesh.userData.inPlay = rec.inPlay; // el rastro Ninja solo sigue a las bolas en juego
       mesh.position.copy(body.position);
       mesh.quaternion.copy(body.quaternion);
     }
@@ -875,15 +872,7 @@ export class PhysicsWorld {
     const z = topZ + (Math.random() * 0.6);
 
     // Registro nuevo para la bola de reemplazo.
-    const rec = this.#makeBallRecord();
-    rec.mesh = mesh;
-    rec.body = new CANNON.Body({
-      mass: 1,
-      material: this.mats.ball,
-      shape: new CANNON.Sphere(radius),
-      linearDamping: 0.02,
-      angularDamping: 0.3,
-    });
+    const rec = this.#makeBallRecord(mesh);
     rec.body.position.set(x, radius, z);
     rec.body.velocity.set(0, 0, 0);
     rec.body.angularVelocity.set(0, 0, 0);
@@ -898,24 +887,6 @@ export class PhysicsWorld {
     rec.pendingKicks.length = 0;
     rec.flipperKick = false;
     this.#resetStuck(rec);
-
-    rec.onCollide = (event) => {
-      const data = event.body?.userData;
-      if (data?.type === 'bumper') rec.pendingKicks.push(event.body);
-      else if (data?.type === 'flipper') {
-        rec.lastHitter = data.player;
-        if (Math.abs(event.body.angularVelocity.y) > 1) rec.flipperKick = true;
-      }
-
-      const v = rec.body?.velocity;
-      if (v) {
-        const speed = Math.hypot(v.x, v.y, v.z);
-        const strength = Math.min(1, speed / 35);
-        const kind = data?.type === 'bumper' ? 'bumper' : data?.type === 'flipper' ? 'flipper' : 'wall';
-        this.callbacks.onCollision?.(strength, kind);
-      }
-    };
-    rec.body.addEventListener('collide', rec.onCollide);
 
     // Misma ranura en el array (mismo mesh); no aumenta el total de bolas.
     if (index >= 0) this.balls[index] = rec;

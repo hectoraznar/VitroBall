@@ -38,13 +38,13 @@ const PAGES = {
       <section class="mode-panel" data-mode-panel="solo" role="tabpanel" aria-label="Solitario">
         <div class="mode-panel__cols">
           <div class="mode-panel__main">
-            <p>Una mesa, una bola y tú. Cada bola empieza en el carril de la izquierda, sobre el muelle: tensa el muelle, suéltalo para lanzarla y mantenla en juego con los flippers.</p>
+            <p>Una mesa, una bola y tú. Cada bola empieza en el carril de la derecha, sobre el muelle: tensa el muelle, suéltalo para lanzarla y mantenla en juego con los flippers.</p>
             <ul class="rules">
           <li>Tienes <strong>3 bolas</strong>.</li>
           <li>Cuanto más tiempo tenses el muelle, más fuerte sale la bola. Si se queda corta, vuelve al muelle y puedes lanzarla otra vez.</li>
           <li>Planetas, lunas y rombo dan <strong>100–150</strong> puntos al golpearlos; cada estrella por la que pasa la bola da <strong>50</strong>.</li>
             <li>Si la bola cae por el desagüe, entre los flippers, pierdes esa bola y sale la siguiente.</li>
-            <li>Si la bola se queda parada, la mesa la sacude sola.</li>
+            <li>Si la bola se queda atascada en un hueco, la mesa le da un pequeño empujón para sacarla.</li>
             <li>La partida acaba cuando te quedas sin bolas.</li>
             </ul>
         </div>
@@ -138,9 +138,13 @@ export class UIManager {
   // Pantalla de carga
   // ------------------------------------------------------------------------
 
-  showLoading() {
+  /**
+   * Muestra la pantalla de carga. Ver LoadingScreen.start() para las opciones.
+   * @returns {Promise<void>} Se resuelve cuando empieza la cinemática.
+   */
+  showLoading(options) {
     this.loading = new LoadingScreen(this.root);
-    this.loading.start();
+    return this.loading.start(options);
   }
 
   setLoadingProgress(progress) {

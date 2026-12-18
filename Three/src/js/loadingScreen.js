@@ -6,6 +6,11 @@
  * una por cada lado, giran inclinándose hacia la cámara, se acercan y, cuando
  * están cerca, hacen explotar el título; después lo atraviesan y salen de
  * plano. El título no se recompone y la pantalla se funde al menú.
+ *
+ * Si el navegador aún no deja reproducir audio (política de autoplay), antes de
+ * la cinemática se muestra "Pulsa cualquier tecla o haz clic": ese gesto
+ * desbloquea el sonido y la cinemática se ve ya con sus efectos. Mientras tanto
+ * los modelos siguen cargando en segundo plano.
  * ---------------------------------------------------------------------------
  */
 
@@ -25,6 +30,9 @@ export class LoadingScreen {
   #letters;
   #sparks;
   #shipCanvas;
+  #prompt;
+  #onPlay = null;
+  #onBurst = null;
 
   #intro = null;
   #cinematic = null;
@@ -52,6 +60,7 @@ export class LoadingScreen {
         <span class="loading__sparks"></span>
       </div>
       <canvas class="loading__ships" aria-hidden="true"></canvas>
+      <p class="loading__prompt" hidden>Pulsa cualquier tecla o haz clic para empezar</p>
     `;
     container.appendChild(this.#root);
 
@@ -59,13 +68,35 @@ export class LoadingScreen {
     this.#letters = [...this.#root.querySelectorAll('.loading__letter')];
     this.#sparks = this.#root.querySelector('.loading__sparks');
     this.#shipCanvas = this.#root.querySelector('.loading__ships');
+    this.#prompt = this.#root.querySelector('.loading__prompt');
   }
 
-  /** Arranca la cinemática de las naves. */
-  start() {
-    this.#startedAt = performance.now();
+  /**
+   * Arranca la pantalla de carga.
+   * @param {{ gate?: Promise<void> | null, onPlay?: () => void, onBurst?: () => void }} [options]
+   *   gate: si se da, la cinemática espera a que se resuelva (gesto del usuario) y
+   *         mientras tanto se muestra el aviso para empezar.
+   *   onPlay: se llama cuando empieza la cinemática (o enseguida, si no la hay).
+   *   onBurst: se llama cuando el título estalla.
+   * @returns {Promise<void>} Se resuelve cuando la cinemática empieza a contar.
+   */
+  async start({ gate = null, onPlay, onBurst } = {}) {
+    this.#onPlay = onPlay;
+    this.#onBurst = onBurst;
     window.addEventListener('resize', this.#onResize);
-    this.#startIntro();
+    const loaded = this.#loadIntro(); // nave.glb se descarga ya, también durante el aviso
+    if (gate) {
+      this.#prompt.hidden = false;
+      await gate;
+      this.#prompt.hidden = true;
+    }
+    if (this.#destroyed) return;
+    this.#startedAt = performance.now();
+    this.#cinematic = loaded.then((ok) => {
+      if (this.#destroyed) return undefined;
+      this.#onPlay?.();
+      return ok ? this.#intro.play() : undefined;
+    });
   }
 
   /** La barra de progreso ya no existe; se conserva el método por compatibilidad. */
@@ -110,32 +141,31 @@ export class LoadingScreen {
     this.#intro?.resize(window.innerWidth, window.innerHeight);
   };
 
-  #startIntro() {
-    if (this.#reducedMotion) return;
+  /** Crea la cinemática y carga su modelo. Resuelve true si se puede reproducir. */
+  async #loadIntro() {
+    if (this.#reducedMotion) return false;
     try {
       this.#intro = new LoadingIntro(this.#shipCanvas, () => this.#explode());
     } catch (error) {
       // Sin segundo contexto WebGL: la carga sigue sin naves.
       console.warn('[VitroBall] Sin cinemática de naves en la pantalla de carga.', error);
       this.#intro = null;
-      return;
+      return false;
     }
-
-    this.#cinematic = this.#intro
-      .load()
-      .then(() => {
-        if (this.#destroyed) return undefined;
-        return this.#intro.play();
-      })
-      .catch((error) => {
-        console.warn('[VitroBall] No se pudo cargar nave.glb para la pantalla de carga.', error);
-      });
+    try {
+      await this.#intro.load();
+      return true;
+    } catch (error) {
+      console.warn('[VitroBall] No se pudo cargar nave.glb para la pantalla de carga.', error);
+      return false;
+    }
   }
 
   /** El título estalla: las letras salen despedidas + flash, ondas y chispas. */
   #explode() {
     if (this.#exploded || this.#destroyed || this.#reducedMotion) return;
     this.#exploded = true;
+    this.#onBurst?.();
 
     const reach = Math.max(window.innerWidth, window.innerHeight);
     for (const letter of this.#letters) {
